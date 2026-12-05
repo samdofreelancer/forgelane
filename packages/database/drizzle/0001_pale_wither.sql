@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "executions_one_active_per_task" ON "executions" USING btree ("task_id") WHERE status in ('starting', 'running');

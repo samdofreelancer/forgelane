@@ -1,0 +1,18 @@
+{
+  "name": "@forgelane/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit -p ../../tsconfig.json",
+    "test": "vitest run --root ../.. apps/server/src",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.5",
+    "@forgelane/contracts": "workspace:*",
+    "@forgelane/database": "workspace:*",
+    "@forgelane/domain": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}

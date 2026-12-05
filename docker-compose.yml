@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-forgelane}
+      POSTGRES_USER: ${POSTGRES_USER:-forgelane}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-forgelane}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - forgelane-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U forgelane -d forgelane']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      FORGELANE_SERVER_BIND: 0.0.0.0
+      DATABASE_URL: postgresql://${POSTGRES_USER:-forgelane}:${POSTGRES_PASSWORD:-forgelane}@postgres:5432/${POSTGRES_DB:-forgelane}
+      FORGELANE_AUTH_TOKEN: ${FORGELANE_AUTH_TOKEN:-}
+      FORGELANE_HOST_TOKEN: ${FORGELANE_HOST_TOKEN:-}
+      FORGELANE_HOST_URL: http://host:4321
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  host:
+    build:
+      context: .
+      dockerfile: apps/host/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 4321
+      FORGELANE_HOST_BIND: 0.0.0.0
+      FORGELANE_HOST_TOKEN: ${FORGELANE_HOST_TOKEN:-}
+      FORGELANE_SERVER_URL: http://server:3001
+      FORGELANE_WORKSPACES: '{"workspace-main":"/workspace"}'
+      OPENCODE_BASE_URL: http://host.docker.internal:28894
+      OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${FORGELANE_WORKSPACE_PATH:-.}:/workspace:rw
+    depends_on:
+      server:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4321/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+
+volumes:
+  forgelane-postgres-data:

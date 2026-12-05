@@ -1,0 +1,17 @@
+{
+  "name": "@forgelane/host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc --noEmit -p ../../tsconfig.json",
+    "test": "vitest run --root ../.. apps/host/src"
+  },
+  "dependencies": {
+    "@forgelane/agent-core": "workspace:*",
+    "@forgelane/contracts": "workspace:*",
+    "@forgelane/opencode-adapter": "workspace:*",
+    "fastify": "^5.12.8"
+  }
+}
