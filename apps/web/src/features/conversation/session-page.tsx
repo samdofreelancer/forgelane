@@ -90,6 +90,23 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
         : duration < 3600
           ? `${Math.floor(duration / 60)}m ${duration % 60}s`
           : `${Math.floor(duration / 3600)}h ${Math.floor((duration % 3600) / 60)}m`;
+  const outputTokens = turn.rawEvents.reduce(
+    (latest, event) => {
+      const payload = event.payload;
+      if (!payload || typeof payload !== 'object') return latest;
+      const data = Reflect.get(payload, 'data');
+      const info = data && typeof data === 'object' ? Reflect.get(data, 'info') : undefined;
+      const tokens = info && typeof info === 'object' ? Reflect.get(info, 'tokens') : undefined;
+      const output =
+        tokens && typeof tokens === 'object' ? Reflect.get(tokens, 'output') : undefined;
+      return typeof output === 'number' && Number.isFinite(output) ? output : latest;
+    },
+    undefined as number | undefined,
+  );
+  const tokensPerSecond =
+    outputTokens !== undefined && duration !== undefined && duration > 0
+      ? Math.round(outputTokens / duration)
+      : undefined;
   return (
     <article className={`conversation-turn ${turn.role}`} data-turn-id={turn.id}>
       <header className="conversation-turn-header">
@@ -240,12 +257,19 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
                 void navigator.clipboard.writeText(response).then(() => setCopied(true));
               }}
             >
-              {copied ? <Check size={13} /> : <Copy size={13} />}
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              <span className="copy-response-label">{copied ? 'Copied' : 'Copy'}</span>
             </button>
           )}
-          {durationLabel && <span className="response-duration">Total time · {durationLabel}</span>}
-          {turn.model && <span className="response-model">Model execute · {turn.model}</span>}
+          <div className="response-metadata">
+            {turn.model && <span className="response-model">{turn.model}</span>}
+            {durationLabel && (
+              <span className="response-duration">Total time · {durationLabel}</span>
+            )}
+            {tokensPerSecond !== undefined && (
+              <span className="response-duration">{tokensPerSecond} tok/s</span>
+            )}
+          </div>
         </footer>
       )}
     </article>
@@ -713,10 +737,18 @@ export function SessionPage({
   }, [awaitingAgentResponse, expectedPrompt, turns]);
 
   useEffect(() => {
-    if (turns.length === 0 || awaitingAgentResponse) return;
+    if (turns.length === 0) return;
     const feed = conversationFeedRef.current;
-    if (feed) feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
-  }, [awaitingAgentResponse, turns]);
+    if (!feed) return;
+    const frame = requestAnimationFrame(() => {
+      if (embedded) {
+        feed.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'auto' });
+      } else {
+        feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [embedded, turns]);
 
   if (context.isPending)
     return (
@@ -757,26 +789,41 @@ export function SessionPage({
             <ArrowLeft size={15} /> {context.data.task.title}
           </a>
         )}
-        <div className="session-heading">
-          <div>
-            {context.data.execution.status !== 'completed' && (
-              <p className="eyebrow">
-                OPENCODE SESSION · {context.data.execution.status.toUpperCase()}
-              </p>
+        {!embedded ? (
+          <div className="session-heading">
+            <div>
+              {context.data.execution.status !== 'completed' && (
+                <p className="eyebrow">
+                  OPENCODE SESSION · {context.data.execution.status.toUpperCase()}
+                </p>
+              )}
+              <h1>{context.data.session.title}</h1>
+            </div>
+            {isRunning && (
+              <button
+                className="button button-quiet"
+                type="button"
+                disabled={stop.isPending}
+                onClick={() => stop.mutate()}
+              >
+                <CircleStop size={15} /> Stop
+              </button>
             )}
-            <h1>{context.data.session.title}</h1>
           </div>
-          {isRunning && (
-            <button
-              className="button button-quiet"
-              type="button"
-              disabled={stop.isPending}
-              onClick={() => stop.mutate()}
-            >
-              <CircleStop size={15} /> Stop
-            </button>
-          )}
-        </div>
+        ) : (
+          isRunning && (
+            <div className="embedded-session-actions">
+              <button
+                className="button button-quiet"
+                type="button"
+                disabled={stop.isPending}
+                onClick={() => stop.mutate()}
+              >
+                <CircleStop size={15} /> Stop
+              </button>
+            </div>
+          )
+        )}
         <div className="conversation-feed" aria-live="polite" ref={conversationFeedRef}>
           {turns.every(
             (turn) =>

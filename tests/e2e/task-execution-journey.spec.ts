@@ -225,8 +225,70 @@ test('create task → start execution → resolve permission → request changes
   await page.getByRole('link', { name: /Implement authenticated API/ }).click();
   await expect(page.getByText(/TASK DETAIL · REVIEW/)).toBeVisible();
 
+  // Exercise the dedicated session scroller with a long thread at mobile and desktop sizes.
+  await page.locator('.conversation-feed').evaluate((feed) => {
+    for (let index = 0; index < 24; index += 1) {
+      const turn = document.createElement('article');
+      turn.className = 'conversation-turn assistant';
+      turn.textContent = `Long thread fixture ${index}: ${'Agent output '.repeat(18)}`;
+      feed.append(turn);
+    }
+  });
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const layout = await page.locator('.task-session-scroll').evaluate((scroller) => {
+      const shell = document.querySelector('.task-detail-shell');
+      const topbar = shell?.querySelector('.topbar');
+      const heading = shell?.querySelector('.task-sticky-header');
+      const review = scroller.querySelector('.task-review-panel');
+      const topbarTopBefore = topbar?.getBoundingClientRect().top;
+      const headingTopBefore = heading?.getBoundingClientRect().top;
+      scroller.scrollTop = scroller.scrollHeight;
+      const scrollRect = scroller.getBoundingClientRect();
+      const reviewRect = review?.getBoundingClientRect();
+      return {
+        documentHeight: document.documentElement.scrollHeight,
+        viewportHeight: window.innerHeight,
+        sessionHasOverflow: scroller.scrollHeight > scroller.clientHeight,
+        sessionScrollTop: scroller.scrollTop,
+        topbarTop: topbar?.getBoundingClientRect().top,
+        headingTop: heading?.getBoundingClientRect().top,
+        topbarTopBefore,
+        headingTopBefore,
+        reviewBottom: reviewRect?.bottom,
+        sessionBottom: scrollRect.bottom,
+      };
+    });
+    expect(layout.documentHeight).toBeLessThanOrEqual(layout.viewportHeight);
+    expect(layout.sessionHasOverflow).toBe(true);
+    expect(layout.sessionScrollTop).toBeGreaterThan(0);
+    expect(layout.topbarTop).toBe(0);
+    expect(layout.headingTop).toBe(layout.headingTopBefore);
+    expect(layout.topbarTop).toBe(layout.topbarTopBefore);
+    expect(Math.abs((layout.reviewBottom ?? 0) - layout.sessionBottom)).toBeLessThanOrEqual(2);
+  }
+
   await page.getByRole('button', { name: /request changes/i }).click();
   await expect(page.getByLabel('Review feedback')).toBeFocused();
+  const expandedReviewLayout = await page.locator('.task-session-scroll').evaluate((scroller) => {
+    const review = scroller.querySelector('.task-review-panel');
+    scroller.scrollTop = scroller.scrollHeight;
+    return {
+      documentHeight: document.documentElement.scrollHeight,
+      viewportHeight: window.innerHeight,
+      reviewBottom: review?.getBoundingClientRect().bottom,
+      sessionBottom: scroller.getBoundingClientRect().bottom,
+    };
+  });
+  expect(expandedReviewLayout.documentHeight).toBeLessThanOrEqual(
+    expandedReviewLayout.viewportHeight,
+  );
+  expect(
+    Math.abs((expandedReviewLayout.reviewBottom ?? 0) - expandedReviewLayout.sessionBottom),
+  ).toBeLessThanOrEqual(2);
   await page
     .getByLabel('Review feedback')
     .fill('Please add an integration test for the retry path.');

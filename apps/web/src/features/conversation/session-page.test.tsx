@@ -30,7 +30,27 @@ describe('TurnView response metadata', () => {
     render(<TurnView turn={turn('completed')} />);
     expect(screen.getByRole('button', { name: 'Copy response' })).toBeTruthy();
     expect(screen.getByText('Total time · 12s')).toBeTruthy();
-    expect(screen.getByText('Model execute · provider · model-x')).toBeTruthy();
+    expect(screen.getByText('provider · model-x')).toBeTruthy();
+  });
+
+  it('shows average output tokens per second only when provider usage is available', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          rawEvents: [
+            {
+              id: 'message.updated',
+              type: 'message.updated',
+              occurredAt: 112,
+              payload: { data: { info: { tokens: { output: 120 } } } },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.getByText('10 tok/s')).toBeTruthy();
   });
 
   it('adds a navigable contents list for long responses with three or more sections', () => {
@@ -102,6 +122,7 @@ describe('TurnView response metadata', () => {
                 '1. **Configure** `opencode.json(c)`',
                 '   - Set `cli.json` and `default_agent`',
                 '   - Check the `model` setting',
+                '   - Import `@opencode/client` from `src/client.ts`, then run `bun test`.',
                 '2. Start `opencode service` and inspect `/mcps`',
                 '3. Verify `stio` transport $\\rightarrow$ tools $\\leftrightarrow$ agent',
                 '',
@@ -122,7 +143,7 @@ describe('TurnView response metadata', () => {
 
     const orderedList = container.querySelector('.conversation-part > ol');
     expect(orderedList?.children).toHaveLength(3);
-    expect(orderedList?.querySelector(':scope > li > ul')?.children).toHaveLength(2);
+    expect(orderedList?.querySelector(':scope > li > ul')?.children).toHaveLength(3);
     expect(screen.getByText('Configure').tagName).toBe('STRONG');
     for (const value of [
       'opencode.json(c)',
@@ -131,9 +152,15 @@ describe('TurnView response metadata', () => {
       'model',
       'opencode service',
       '/mcps',
+      '@opencode/client',
+      'src/client.ts',
+      'bun test',
     ]) {
       expect(screen.getByText(value).tagName).toBe('CODE');
     }
+    expect(screen.getByText('@opencode/client').parentElement?.textContent).toContain(
+      '@opencode/client from',
+    );
     const thirdItem = orderedList?.children[2] as HTMLElement;
     expect(thirdItem.textContent).toContain('stdio');
     expect(thirdItem.textContent).toContain('→');
