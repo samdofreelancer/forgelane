@@ -1,5 +1,6 @@
 import { createSessionSchema } from '@forgelane/contracts';
 import type { FastifyInstance } from 'fastify';
+import { isAllowedTailscaleUser } from '../../auth/tailscale-auth';
 import type { ServerDependencies } from '../../dependencies';
 
 const SESSION_COOKIE = 'forgelane_session';
@@ -24,7 +25,9 @@ export async function registerAuthRoutes(
   });
   app.get('/api/auth/session', async (request, reply) => {
     return reply.send({
-      authenticated: await dependencies.auth.authenticate(request.cookies[SESSION_COOKIE]),
+      authenticated:
+        isAllowedTailscaleUser(request, dependencies.tailscaleAuth) ||
+        (await dependencies.auth.authenticate(request.cookies[SESSION_COOKIE])),
     });
   });
   app.delete('/api/auth/session', async (_request, reply) => {

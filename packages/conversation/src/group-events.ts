@@ -21,6 +21,7 @@ export interface ConversationTurn {
   status: ConversationTurnStatus;
   startedAt?: number;
   completedAt?: number;
+  model?: string;
   parts: ConversationPart[];
   rawEvents: ProviderEvent[];
 }
@@ -31,18 +32,37 @@ interface RawPayload {
 interface RawData {
   info?: unknown;
   part?: unknown;
+  item?: unknown;
+  inboxID?: unknown;
+  assistantMessageID?: unknown;
+  ordinal?: unknown;
+  text?: unknown;
+  name?: unknown;
+  id?: unknown;
+  input?: unknown;
+  content?: unknown;
   messageID?: unknown;
   messageId?: unknown;
   partID?: unknown;
   partId?: unknown;
   field?: unknown;
   delta?: unknown;
+  model?: unknown;
 }
 interface RawInfo {
   id?: unknown;
   role?: unknown;
   parentID?: unknown;
   time?: unknown;
+  model?: unknown;
+}
+
+function modelLabel(value: unknown): string | undefined {
+  const model = record(value);
+  const modelId = stringValue(model['modelID']) ?? stringValue(model['id']);
+  const providerId = stringValue(model['providerID']) ?? stringValue(model['providerId']);
+  if (!modelId) return undefined;
+  return providerId ? `${providerId} · ${modelId}` : modelId;
 }
 interface RawPart {
   id?: unknown;
@@ -124,6 +144,7 @@ export function groupProviderEvents(input: readonly ProviderEvent[]): Conversati
   const turns = new Map<string, ConversationTurn>();
   const messageTurnKeys = new Map<string, string>();
   let fallbackIndex = 0;
+  let activeAssistantTurnKey: string | undefined;
 
   const ensureTurn = (
     id: string,
@@ -192,6 +213,114 @@ export function groupProviderEvents(input: readonly ProviderEvent[]): Conversati
   };
 
   for (const { event } of ordered) {
+    const data = eventData(event);
+
+    // OpenCode 2.x emits session-scoped events rather than the legacy
+    // message.updated / message.part.updated event family.
+    if (event.type === 'session.inbox.enqueued') {
+      const item = record(data.item);
+      const payload = record(Reflect.get(item, 'payload'));
+      const inboxId = stringValue(data.inboxID) ?? event.id ?? `inbox-${fallbackIndex++}`;
+      const text = stringValue(Reflect.get(payload, 'text'));
+      const turn = ensureTurn(`user:${inboxId}`, 'user', event.occurredAt);
+      turn.status = 'completed';
+      turn.rawEvents.push(event);
+      if (text) {
+        const part = ensurePart(turn, `user-text:${inboxId}`, 'text');
+        part.content = text;
+        part.rawEvents.push(event);
+      }
+      activeAssistantTurnKey = `assistant-turn:${inboxId}`;
+      continue;
+    }
+
+    if (event.type === 'session.step.started' || event.type === 'session.text.started') {
+      const assistantId = stringValue(data.assistantMessageID);
+      const turnKey = activeAssistantTurnKey ?? `assistant:${assistantId ?? event.id}`;
+      const turn = ensureTurn(turnKey, 'assistant', event.occurredAt);
+      const model = modelLabel(data.model);
+      if (model) turn.model = model;
+      turn.rawEvents.push(event);
+      continue;
+    }
+
+    if (event.type === 'session.text.delta' || event.type === 'session.text.ended') {
+      const assistantId = stringValue(data.assistantMessageID);
+      const turnKey = activeAssistantTurnKey ?? `assistant:${assistantId ?? event.id}`;
+      const turn = ensureTurn(turnKey, 'assistant', event.occurredAt);
+      turn.rawEvents.push(event);
+      const ordinal = typeof data.ordinal === 'number' ? data.ordinal : 0;
+      const part = ensurePart(turn, `text:${ordinal}`, 'text');
+      part.rawEvents.push(event);
+      if (event.type === 'session.text.ended') {
+        const finalText = stringValue(data.text);
+        if (finalText !== undefined) part.content = finalText;
+      } else {
+        const delta = stringValue(data.delta);
+        if (delta !== undefined) part.content = (part.content ?? '') + delta;
+      }
+      continue;
+    }
+
+    if (event.type === 'session.reasoning.ended') {
+      const assistantId = stringValue(data.assistantMessageID);
+      const turnKey = activeAssistantTurnKey ?? `assistant:${assistantId ?? event.id}`;
+      const turn = ensureTurn(turnKey, 'assistant', event.occurredAt);
+      turn.rawEvents.push(event);
+      const text = stringValue(data.text);
+      if (text) {
+        const ordinal = typeof data.ordinal === 'number' ? data.ordinal : 0;
+        const part = ensurePart(turn, `reasoning:${ordinal}`, 'reasoning');
+        part.content = text;
+        part.rawEvents.push(event);
+      }
+      continue;
+    }
+
+    if (
+      event.type === 'session.tool.input.started' ||
+      event.type === 'session.tool.input.ended' ||
+      event.type === 'session.tool.called' ||
+      event.type === 'session.tool.success' ||
+      event.type === 'session.tool.failed'
+    ) {
+      const assistantId = stringValue(data.assistantMessageID);
+      const turnKey = activeAssistantTurnKey ?? `assistant:${assistantId ?? event.id}`;
+      const turn = ensureTurn(turnKey, 'assistant', event.occurredAt);
+      turn.rawEvents.push(event);
+      const callId = stringValue(data.id) ?? event.id ?? `tool-${fallbackIndex++}`;
+      const part = ensurePart(turn, `tool:${callId}`, 'tool');
+      part.rawEvents.push(event);
+      const name = stringValue(data.name);
+      if (name) part.toolName = name;
+      const input = data.input;
+      if (input !== undefined) part.input = input;
+      const text = stringValue(data.text);
+      if (text) part.content = text;
+      const content = data.content;
+      if (content !== undefined) part.output = content;
+      if (event.type === 'session.tool.input.started') part.toolState = 'Preparing';
+      if (event.type === 'session.tool.input.ended') part.toolState = 'Ready';
+      if (event.type === 'session.tool.called') part.toolState = 'Running';
+      if (event.type === 'session.tool.success') part.toolState = 'Completed';
+      if (event.type === 'session.tool.failed') part.toolState = 'Failed';
+      continue;
+    }
+
+    if (
+      event.type === 'session.execution.succeeded' ||
+      event.type === 'session.execution.failed' ||
+      event.type === 'session.execution.interrupted'
+    ) {
+      for (const turn of turns.values()) {
+        if (turn.role !== 'assistant') continue;
+        turn.status = event.type === 'session.execution.succeeded' ? 'completed' : 'error';
+        if (event.occurredAt !== undefined) turn.completedAt = event.occurredAt;
+        turn.rawEvents.push(event);
+      }
+      continue;
+    }
+
     if (event.type === 'session.idle') {
       for (const turn of turns.values()) {
         if (turn.role === 'assistant' && turn.status === 'streaming') {
@@ -222,7 +351,14 @@ export function groupProviderEvents(input: readonly ProviderEvent[]): Conversati
 
     if (event.type === 'message.updated' && providerMessageId) {
       const parentId = role === 'assistant' ? stringValue(info.parentID) : undefined;
-      turnKey = parentId ? `assistant-turn:${parentId}` : providerMessageId;
+      if (role === 'user') activeAssistantTurnKey = undefined;
+      turnKey =
+        role === 'assistant'
+          ? parentId
+            ? `assistant-turn:${parentId}`
+            : (activeAssistantTurnKey ?? providerMessageId)
+          : providerMessageId;
+      if (role === 'assistant') activeAssistantTurnKey = turnKey;
       const previousKey = messageTurnKeys.get(providerMessageId);
       if (previousKey && previousKey !== turnKey) mergeTurn(previousKey, turnKey);
       messageTurnKeys.set(providerMessageId, turnKey);
@@ -233,6 +369,10 @@ export function groupProviderEvents(input: readonly ProviderEvent[]): Conversati
     }
 
     const turn = ensureTurn(turnKey, role, event.occurredAt);
+    if (role === 'assistant') {
+      const model = modelLabel(info.model) ?? modelLabel(data.model);
+      if (model) turn.model = model;
+    }
     turn.rawEvents.push(event);
 
     if (event.type === 'message.updated') {

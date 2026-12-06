@@ -1,6 +1,7 @@
 import cookie from '@fastify/cookie';
 import type { FastifyInstance } from 'fastify';
 import Fastify from 'fastify';
+import { isAllowedTailscaleUser } from './auth/tailscale-auth';
 import type { ServerDependencies } from './dependencies';
 import { registerApprovalRoutes } from './modules/approvals/approval.routes';
 import { registerAuthRoutes } from './modules/auth/auth.routes';
@@ -20,6 +21,8 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   app.addHook('preHandler', async (request, reply) => {
     const path = request.url.split('?')[0];
     if (path === '/health' || path === '/api/auth/session' || path === '/api/host/events') return;
+
+    if (isAllowedTailscaleUser(request, dependencies.tailscaleAuth)) return;
 
     const authorization = request.headers.authorization;
     const token =

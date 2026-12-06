@@ -37,7 +37,7 @@ export interface ExecutionServiceDependencies {
   sessions: Pick<SessionRepository, 'getById' | 'getByExecutionId'>;
   host: Pick<
     AgentHostClient,
-    'createExecution' | 'sendMessage' | 'stopSession' | 'listModels' | 'listWorkspaces'
+    'createExecution' | 'sendMessage' | 'stopSession' | 'listModels' | 'listWorkspaces' | 'command'
   >;
 }
 
@@ -190,6 +190,16 @@ export class ExecutionService {
         'Connect a workspace before continuing',
       );
     }
+    const previousSession = task.currentExecutionId
+      ? await this.dependencies.sessions.getByExecutionId(task.currentExecutionId)
+      : null;
+    if (!previousSession) {
+      throw new ExecutionServiceError(
+        409,
+        'review_session_not_found',
+        'The previous agent session could not be found for this task',
+      );
+    }
     const created = await this.dependencies.executions.createStarting({
       id: this.createId(),
       taskId: task.id,
@@ -212,13 +222,12 @@ export class ExecutionService {
       : undefined;
     let providerSessionId: string;
     try {
-      const providerSession = await this.dependencies.host.createExecution({
-        executionId: created.execution.id,
+      providerSessionId = previousSession.providerSessionId;
+      await this.dependencies.host.command({
+        type: 'resume_session',
         workspaceId: project.workspaceId,
-        title: task.title,
-        ...(model ? { model } : {}),
+        sessionId: providerSessionId,
       });
-      providerSessionId = providerSession.sessionId;
     } catch (error) {
       await this.dependencies.executions.markFailed(created.execution.id);
       throw error;
@@ -233,9 +242,6 @@ export class ExecutionService {
         title: task.title,
       });
     } catch (error) {
-      await this.dependencies.host
-        .stopSession({ workspaceId: project.workspaceId, sessionId: providerSessionId })
-        .catch(() => undefined);
       await this.dependencies.executions.markFailed(created.execution.id);
       throw error;
     }
@@ -244,11 +250,9 @@ export class ExecutionService {
         workspaceId: project.workspaceId,
         sessionId: providerSessionId,
         text: input.feedback,
+        ...(model ? { model } : {}),
       });
     } catch (error) {
-      await this.dependencies.host
-        .stopSession({ workspaceId: project.workspaceId, sessionId: providerSessionId })
-        .catch(() => undefined);
       await this.dependencies.executions.finish(created.execution.id, 'failed');
       throw error;
     }

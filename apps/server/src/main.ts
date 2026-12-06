@@ -23,6 +23,12 @@ async function start(): Promise<void> {
   const databaseUrl = Reflect.get(process.env, 'DATABASE_URL') as string | undefined;
   const authToken = Reflect.get(process.env, 'FORGELANE_AUTH_TOKEN') as string | undefined;
   const hostToken = Reflect.get(process.env, 'FORGELANE_HOST_TOKEN') as string | undefined;
+  const tailscaleAllowedUsers = String(
+    Reflect.get(process.env, 'FORGELANE_TAILSCALE_ALLOWED_USERS') ?? '',
+  )
+    .split(',')
+    .map((user) => user.trim().toLowerCase())
+    .filter(Boolean);
   const hostUrl = Reflect.get(process.env, 'FORGELANE_HOST_URL') as string | undefined;
   const port = Number(Reflect.get(process.env, 'PORT') ?? 3001);
   const bindAddress = String(Reflect.get(process.env, 'FORGELANE_SERVER_BIND') ?? '127.0.0.1');
@@ -73,6 +79,7 @@ async function start(): Promise<void> {
     events,
     eventBus,
     auth: new StaticTokenAuthAdapter(authToken),
+    tailscaleAuth: { allowedUsers: tailscaleAllowedUsers },
     hostAuth: new StaticTokenAuthAdapter(hostToken),
     hostEventIngest,
     executionService,

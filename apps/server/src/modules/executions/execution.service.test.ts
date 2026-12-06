@@ -68,6 +68,7 @@ function setup() {
       }),
       sendMessage: vi.fn().mockResolvedValue({ messageId: 'message-1' }),
       stopSession: vi.fn().mockResolvedValue({ stopped: true }),
+      command: vi.fn().mockResolvedValue({ sessionId: session.providerSessionId }),
       listModels: vi.fn().mockResolvedValue([]),
       listWorkspaces: vi.fn().mockResolvedValue([]),
     },
@@ -159,7 +160,11 @@ describe('ExecutionService', () => {
 
   it('starts a new execution for Request Changes and sends the reviewer feedback as its first prompt', async () => {
     const dependencies = setup();
-    dependencies.tasks.getById.mockResolvedValue({ ...task, status: 'review' });
+    dependencies.tasks.getById.mockResolvedValue({
+      ...task,
+      status: 'review',
+      currentExecutionId: execution.id,
+    });
     const service = new ExecutionService(
       dependencies,
       () => '66666666-6666-4666-8666-666666666666',
@@ -169,10 +174,11 @@ describe('ExecutionService', () => {
       feedback: 'Please add integration tests',
     });
 
-    expect(dependencies.host.createExecution).toHaveBeenCalledWith({
-      executionId: '66666666-6666-4666-8666-666666666666',
+    expect(dependencies.host.createExecution).not.toHaveBeenCalled();
+    expect(dependencies.host.command).toHaveBeenCalledWith({
+      type: 'resume_session',
       workspaceId: 'workspace-main',
-      title: task.title,
+      sessionId: session.providerSessionId,
     });
     expect(dependencies.executions.attachSessionAndStart).toHaveBeenCalledWith({
       taskId: task.id,

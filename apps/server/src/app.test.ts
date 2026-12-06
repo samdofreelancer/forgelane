@@ -32,6 +32,7 @@ describe('HTTP API', () => {
         subscribe: vi.fn().mockReturnValue(() => undefined),
       },
       auth: new StaticTokenAuthAdapter('test-secret-123456789012345678901234'),
+      tailscaleAuth: { allowedUsers: ['owner@example.com'] },
       hostAuth: new StaticTokenAuthAdapter('host-secret-123456789012345678901234'),
       hostEventIngest: { handle: vi.fn().mockResolvedValue({ accepted: true, duplicate: false }) },
       executionService: {
@@ -97,6 +98,40 @@ describe('HTTP API', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual([]);
     expect(dependencies.projects.list).toHaveBeenCalledOnce();
+  });
+
+  it('authenticates an allowlisted Tailscale identity without a browser token', async () => {
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/auth/session',
+      headers: { 'tailscale-user-login': 'OWNER@example.com' },
+    });
+    expect(session.statusCode).toBe(200);
+    expect(session.json()).toEqual({ authenticated: true });
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/projects',
+      headers: { 'tailscale-user-login': 'owner@example.com' },
+    });
+    expect(response.statusCode).toBe(200);
+  });
+
+  it('does not authenticate an unapproved Tailscale identity', async () => {
+    const session = await app.inject({
+      method: 'GET',
+      url: '/api/auth/session',
+      headers: { 'tailscale-user-login': 'other@example.com' },
+    });
+    expect(session.statusCode).toBe(200);
+    expect(session.json()).toEqual({ authenticated: false });
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/projects',
+      headers: { 'tailscale-user-login': 'other@example.com' },
+    });
+    expect(response.statusCode).toBe(401);
   });
 
   it('validates and creates a project', async () => {

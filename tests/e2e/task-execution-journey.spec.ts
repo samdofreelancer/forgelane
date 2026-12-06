@@ -5,16 +5,15 @@ const taskId = '22222222-2222-4222-8222-222222222222';
 const sessionId = '44444444-4444-4444-8444-444444444444';
 const approvalId = '55555555-5555-4555-8555-555555555555';
 
-test('create task → start execution → chat → resolve permission → review → done', async ({
+test('create task → start execution → resolve permission → request changes → approve', async ({
   page,
 }) => {
   let taskStatus = 'open';
   let taskCreated = false;
   let approvalPending = true;
-  let eventStreamSent = false;
-  let messageSent = false;
+  let followUpRequested = false;
+  let reviewFeedbackSent: unknown;
   let startPayload: unknown;
-  let messagePayload: unknown;
   const task = () => ({
     id: taskId,
     projectId,
@@ -78,6 +77,12 @@ test('create task → start execution → chat → resolve permission → review
       return json(task(), 201);
     }
     if (path === `/api/tasks/${taskId}` && method === 'GET') return json(task());
+    if (path === `/api/tasks/${taskId}/session` && method === 'GET') {
+      return json({
+        session: { id: sessionId, title: 'Implement authenticated API' },
+        execution: { status: taskStatus === 'review' ? 'completed' : 'running' },
+      });
+    }
     if (path === `/api/tasks/${taskId}/models` && method === 'GET') {
       return json([{ id: 'gpt-6', providerId: 'openai', name: 'GPT-6', enabled: true }]);
     }
@@ -119,23 +124,32 @@ test('create task → start execution → chat → resolve permission → review
           : [],
       );
     }
-    if (path === `/api/sessions/${sessionId}/messages` && method === 'POST') {
-      messageSent = true;
-      messagePayload = request.postDataJSON();
-      return json({ messageId: 'follow-up-message' }, 202);
-    }
     if (path === `/api/approvals/${approvalId}/resolve` && method === 'POST') {
       approvalPending = false;
       taskStatus = 'review';
       return json({ approval: { id: approvalId, status: 'approved' }, alreadyResolved: false });
+    }
+    if (path === `/api/tasks/${taskId}/review/request-changes` && method === 'POST') {
+      reviewFeedbackSent = request.postDataJSON();
+      taskStatus = 'in_progress';
+      followUpRequested = true;
+      return json(
+        {
+          execution: { id: '66666666-6666-4666-8666-666666666666', status: 'running' },
+          session: { id: sessionId, title: 'Implement authenticated API', provider: 'opencode' },
+          task: task(),
+          alreadyRunning: false,
+        },
+        201,
+      );
     }
     if (path === `/api/tasks/${taskId}/review/approve` && method === 'POST') {
       taskStatus = 'done';
       return json(task());
     }
     if (path === `/api/sessions/${sessionId}/events`) {
-      if (eventStreamSent) return route.fulfill({ status: 204 });
-      eventStreamSent = true;
+      const isFollowUp = followUpRequested;
+      if (isFollowUp) taskStatus = 'review';
       const frames = [
         {
           id: 1,
@@ -149,15 +163,26 @@ test('create task → start execution → chat → resolve permission → review
           createdAt: '2026-12-05T00:00:02.000Z',
           payload: {
             data: {
-              info: { id: 'assistant-message', role: 'assistant' },
+              info: {
+                id: isFollowUp ? 'follow-up-assistant' : 'assistant-message',
+                role: 'assistant',
+              },
               part: {
-                id: 'assistant-part',
-                messageID: 'assistant-message',
+                id: isFollowUp ? 'follow-up-part' : 'assistant-part',
+                messageID: isFollowUp ? 'follow-up-assistant' : 'assistant-message',
                 type: 'text',
-                text: 'Implementation is ready for review.',
+                text: isFollowUp
+                  ? 'Follow-up changes are ready for review.'
+                  : 'Implementation is ready for review.',
               },
             },
           },
+        },
+        {
+          id: 3,
+          eventType: 'session.idle',
+          createdAt: '2026-12-05T00:00:03.000Z',
+          payload: { data: { sessionID: sessionId } },
         },
       ];
       const body = frames
@@ -168,6 +193,7 @@ test('create task → start execution → chat → resolve permission → review
     return json({ error: `Unhandled E2E API request: ${method} ${path}` }, 500);
   });
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/projects/${projectId}/board`);
   await page.getByRole('button', { name: /new task/i }).click();
   await page.getByLabel(/task title/i).fill('Implement authenticated API');
@@ -176,35 +202,51 @@ test('create task → start execution → chat → resolve permission → review
   await page.getByRole('link', { name: /Implement authenticated API Build the API/ }).click();
 
   await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
-  await page.getByRole('combobox').selectOption('openai/gpt-6');
+  await page.getByText('Description & task details').click();
+  await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
+  await page.getByRole('button', { name: 'Model' }).click();
+  await page.getByRole('option', { name: /GPT-6/ }).click();
   await page.getByRole('button', { name: /start session/i }).click();
   await expect
     .poll(() => startPayload)
     .toEqual({ model: { providerId: 'openai', modelId: 'gpt-6' } });
   await expect(page.getByText('Implementation is ready for review.')).toBeVisible();
-  await page.getByRole('combobox').selectOption('openai/gpt-6');
-  await page.getByPlaceholder('Message the agent…').fill('Please add an integration test');
-  await page.getByRole('button', { name: /^send$/i }).click();
-  await expect.poll(() => messageSent).toBe(true);
-  await expect
-    .poll(() => messagePayload)
-    .toEqual({
-      text: 'Please add an integration test',
-      model: { providerId: 'openai', modelId: 'gpt-6' },
-    });
+  await expect(page.getByText('Implementation is ready for review.')).toBeVisible();
+  await expect(page.getByPlaceholder('Message the agent…')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Session model' })).toHaveCount(0);
 
   await page.getByRole('button', { name: /action required, 1 pending/i }).click();
   await expect(
     page.getByRole('link', { name: /Implement authenticated API Permission/ }),
   ).toHaveAttribute('href', `/sessions/${sessionId}`);
+  await page.getByRole('link', { name: /Implement authenticated API Permission/ }).click();
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(page.getByText('Permission required')).toHaveCount(0);
-
-  await page
-    .getByRole('link', { name: /Implement authenticated API/ })
-    .first()
-    .click();
+  await page.getByRole('link', { name: /Implement authenticated API/ }).click();
   await expect(page.getByText(/TASK DETAIL · REVIEW/)).toBeVisible();
-  await page.getByRole('button', { name: /approve · done/i }).click();
-  await expect(page.getByText(/TASK DETAIL · DONE/)).toBeVisible();
+
+  await page.getByRole('button', { name: /request changes/i }).click();
+  await expect(page.getByLabel('Review feedback')).toBeFocused();
+  await page
+    .getByLabel('Review feedback')
+    .fill('Please add an integration test for the retry path.');
+  await page.getByRole('button', { name: 'Model for follow-up' }).click();
+  await page.getByRole('option', { name: /GPT-6/ }).click();
+  await page.getByRole('button', { name: /send feedback & continue/i }).click();
+  await expect
+    .poll(() => reviewFeedbackSent)
+    .toEqual({
+      feedback: 'Please add an integration test for the retry path.',
+      model: { providerId: 'openai', modelId: 'gpt-6' },
+    });
+  await page.reload();
+  await expect(page.getByText('Follow-up changes are ready for review.')).toBeVisible();
+  await expect(page.getByText(/TASK DETAIL · REVIEW/)).toBeVisible();
+  await page.getByRole('button', { name: 'Approve' }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/board`));
+  await expect(
+    page
+      .getByLabel('Done tasks')
+      .getByRole('link', { name: /Implement authenticated API Build the API/ }),
+  ).toBeVisible();
 });

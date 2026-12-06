@@ -81,6 +81,33 @@ describe('groupProviderEvents', () => {
     expect(turns[0]?.rawEvents).toHaveLength(4);
   });
 
+  it('retains the provider model on the assistant response', () => {
+    const turns = groupProviderEvents([
+      providerEvent(
+        'evt-model',
+        'message.updated',
+        {
+          info: {
+            id: 'assistant-model',
+            role: 'assistant',
+            model: { providerID: 'openai', modelID: 'gpt-6' },
+          },
+        },
+        150,
+      ),
+      providerEvent(
+        'evt-model-text',
+        'message.part.updated',
+        {
+          part: { id: 'part-model-text', messageID: 'assistant-model', type: 'text', text: 'Done' },
+        },
+        151,
+      ),
+    ]);
+
+    expect(turns[0]?.model).toBe('openai · gpt-6');
+  });
+
   it('deduplicates provider event IDs and applies out-of-order text deltas by provider time', () => {
     const later = providerEvent(
       'evt-3',
@@ -205,5 +232,101 @@ describe('groupProviderEvents', () => {
       'I will inspect the code.',
       'The implementation is complete.',
     ]);
+  });
+
+  it('groups consecutive assistant messages without parent IDs into one response turn', () => {
+    const turns = groupProviderEvents([
+      providerEvent('evt-user', 'message.updated', { info: { id: 'user-2', role: 'user' } }, 600),
+      providerEvent(
+        'evt-a1',
+        'message.updated',
+        { info: { id: 'assistant-a', role: 'assistant' } },
+        601,
+      ),
+      providerEvent(
+        'evt-a1-part',
+        'message.part.updated',
+        { part: { id: 'part-a', messageID: 'assistant-a', type: 'text', text: 'Inspecting…' } },
+        602,
+      ),
+      providerEvent(
+        'evt-a2',
+        'message.updated',
+        { info: { id: 'assistant-b', role: 'assistant' } },
+        603,
+      ),
+      providerEvent(
+        'evt-a2-part',
+        'message.part.updated',
+        { part: { id: 'part-b', messageID: 'assistant-b', type: 'text', text: 'Done.' } },
+        604,
+      ),
+      providerEvent('evt-user-2', 'message.updated', { info: { id: 'user-3', role: 'user' } }, 605),
+      providerEvent(
+        'evt-a3',
+        'message.updated',
+        { info: { id: 'assistant-c', role: 'assistant' } },
+        606,
+      ),
+    ]);
+
+    expect(turns).toHaveLength(4);
+    expect(turns[1]?.parts.map((part) => part.content)).toEqual(['Inspecting…', 'Done.']);
+    expect(turns[3]?.id).toBe('assistant-c');
+  });
+
+  it('renders OpenCode 2.x inbox prompts and streamed assistant text as one completed response', () => {
+    const events = [
+      providerEvent(
+        'evt-inbox',
+        'session.inbox.enqueued',
+        {
+          inboxID: 'inbox-1',
+          item: { type: 'user', payload: { text: 'Tìm hiểu opencode permission' } },
+        },
+        700,
+      ),
+      providerEvent('evt-step', 'session.step.started', { assistantMessageID: 'assistant-1' }, 701),
+      providerEvent(
+        'evt-text-start',
+        'session.text.started',
+        { assistantMessageID: 'assistant-1', ordinal: 0 },
+        702,
+      ),
+      providerEvent(
+        'evt-delta-1',
+        'session.text.delta',
+        { assistantMessageID: 'assistant-1', ordinal: 0, delta: 'OpenCode ' },
+        703,
+      ),
+      providerEvent(
+        'evt-delta-2',
+        'session.text.delta',
+        { assistantMessageID: 'assistant-1', ordinal: 0, delta: 'permissions' },
+        704,
+      ),
+      providerEvent(
+        'evt-text-end',
+        'session.text.ended',
+        { assistantMessageID: 'assistant-1', ordinal: 0, text: 'OpenCode permissions' },
+        705,
+      ),
+      providerEvent('evt-execution-end', 'session.execution.succeeded', {}, 706),
+    ];
+
+    const turns = groupProviderEvents(events);
+
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatchObject({
+      role: 'user',
+      status: 'completed',
+      parts: [{ type: 'text', content: 'Tìm hiểu opencode permission' }],
+    });
+    expect(turns[1]).toMatchObject({
+      id: 'assistant-turn:inbox-1',
+      role: 'assistant',
+      status: 'completed',
+      parts: [{ id: 'text:0', type: 'text', content: 'OpenCode permissions' }],
+    });
   });
 });

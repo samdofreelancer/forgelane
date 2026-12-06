@@ -108,16 +108,33 @@ export class ExecutionRepository {
       if (!transition) throw new Error('Task is not eligible for a new execution');
       if (!transition.ok) throw new Error(transition.error.message);
 
-      const [session] = await tx
-        .insert(agentSessions)
-        .values({
-          executionId: execution.id,
-          provider: input.provider,
-          providerSessionId: input.providerSessionId,
-          title: input.title,
-        })
-        .returning();
-      if (!session) throw new Error('Session insert returned no row');
+      const [existingSession] = await tx
+        .select()
+        .from(agentSessions)
+        .where(
+          and(
+            eq(agentSessions.provider, input.provider),
+            eq(agentSessions.providerSessionId, input.providerSessionId),
+          ),
+        )
+        .for('update')
+        .limit(1);
+      const [session] = existingSession
+        ? await tx
+            .update(agentSessions)
+            .set({ executionId: execution.id, title: input.title, updatedAt: now })
+            .where(eq(agentSessions.id, existingSession.id))
+            .returning()
+        : await tx
+            .insert(agentSessions)
+            .values({
+              executionId: execution.id,
+              provider: input.provider,
+              providerSessionId: input.providerSessionId,
+              title: input.title,
+            })
+            .returning();
+      if (!session) throw new Error('Session attach returned no row');
 
       const [updatedExecution] = await tx
         .update(executions)

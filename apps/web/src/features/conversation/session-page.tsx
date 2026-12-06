@@ -1,11 +1,40 @@
 import { type ConversationTurn, groupProviderEvents } from '@forgelane/conversation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CircleStop, Send } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Check, CircleStop, Copy } from 'lucide-react';
+import {
+  Children,
+  cloneElement,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { type ApprovalItem, apiClient, type ProviderModel } from '../../lib/api-client';
+import { type ApprovalItem, apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
+
+function remarkAgentResponseFixes() {
+  return (tree: { children?: unknown[] }) => {
+    const visit = (node: unknown): void => {
+      if (!node || typeof node !== 'object') return;
+      const current = node as { type?: string; value?: unknown; children?: unknown[] };
+      if (typeof current.value === 'string') {
+        let value = current.value;
+        if (current.type === 'text') {
+          value = value.replace(/\$\\rightarrow\$/g, '→').replace(/\$\\leftrightarrow\$/g, '↔');
+        }
+        // Correct this known typo consistently, including inline and fenced code samples.
+        current.value = value.replace(/\bstio\b/g, 'stdio');
+        return;
+      }
+      current.children?.forEach(visit);
+    };
+    tree.children?.forEach(visit);
+  };
+}
 
 interface StreamEvent {
   id: number;
@@ -23,40 +52,202 @@ function toProviderEvent(event: StreamEvent) {
   };
 }
 
-function TurnView({ turn }: { turn: ConversationTurn }) {
+export function TurnView({ turn }: { turn: ConversationTurn }) {
+  const textParts = turn.parts.filter(
+    (part) => part.type === 'text' && typeof part.content === 'string' && part.content.length > 0,
+  );
+  // Keep the provider's original whitespace/indentation: trimming each part can destroy
+  // indentation that Markdown uses to express nested lists and continuation blocks.
+  const response = textParts.map((part) => part.content ?? '').join('\n\n');
+  const headings = [...response.matchAll(/^##\s+(.+)$/gm)]
+    .map((match) => match[1]?.trim() ?? '')
+    .filter(Boolean);
+  const headingCounts = new Map<string, number>();
+  const turnSlug = turn.id.toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  const headingId = (title: string) => {
+    const slug = title
+      .normalize('NFKD')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-|-$/g, '');
+    const occurrence = headingCounts.get(slug) ?? 0;
+    headingCounts.set(slug, occurrence + 1);
+    return `response-${turnSlug}-${slug}-${occurrence + 1}`;
+  };
+  let taskCheckboxIndex = 0;
+  const toolParts = turn.parts.filter((part) => part.type === 'tool');
+  const [copied, setCopied] = useState(false);
+  if (!response && toolParts.length === 0) return null;
+  const duration =
+    turn.role === 'assistant' && turn.status === 'completed' && turn.startedAt && turn.completedAt
+      ? Math.max(0, turn.completedAt - turn.startedAt)
+      : undefined;
+  const durationLabel =
+    duration === undefined
+      ? undefined
+      : duration < 60
+        ? `${duration}s`
+        : duration < 3600
+          ? `${Math.floor(duration / 60)}m ${duration % 60}s`
+          : `${Math.floor(duration / 3600)}h ${Math.floor((duration % 3600) / 60)}m`;
   return (
-    <article className={`conversation-turn ${turn.role}`}>
-      <header>
+    <article className={`conversation-turn ${turn.role}`} data-turn-id={turn.id}>
+      <header className="conversation-turn-header">
         <strong>
-          {turn.role === 'assistant' ? 'Agent' : turn.role === 'user' ? 'You' : 'System'}
+          {turn.role === 'assistant' ? 'Agent response' : turn.role === 'user' ? 'You' : 'System'}
         </strong>
-        <span>
-          {turn.status === 'streaming' ? 'Working' : turn.status === 'error' ? 'Error' : ''}
-        </span>
+        {turn.status === 'streaming' && <span>Working</span>}
+        {turn.status === 'error' && <span>Error</span>}
       </header>
-      {turn.parts.map((part) => {
-        if (part.type === 'tool')
-          return (
-            <details className="tool-part" key={part.id}>
-              <summary>
-                {part.toolName ?? 'Tool'} · {part.toolState ?? 'activity'}
-              </summary>
-              <pre>{part.content ?? JSON.stringify(part.output ?? part.input ?? {}, null, 2)}</pre>
-            </details>
-          );
-        if (part.type === 'reasoning')
-          return (
-            <details className="reasoning-part" key={part.id}>
-              <summary>Reasoning</summary>
-              <p>{part.content}</p>
-            </details>
-          );
-        return (
-          <div className="conversation-part" key={part.id}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{part.content}</ReactMarkdown>
+      {toolParts.length > 0 && (
+        <section className="tool-activity-list" aria-label="Tool activity">
+          <strong className="conversation-section-label">Tool call</strong>
+          {toolParts.map((part) => {
+            const state = part.toolState ?? 'Activity';
+            const stateClass = state.toLowerCase().replace(/[^a-z]+/g, '-');
+            const input =
+              part.input === undefined ? undefined : JSON.stringify(part.input, null, 2);
+            const output =
+              part.output === undefined ? part.content : JSON.stringify(part.output, null, 2);
+            return (
+              <details className="tool-activity" key={part.id}>
+                <summary>
+                  <span className={`tool-activity-status ${stateClass}`} aria-hidden="true" />
+                  <strong>{part.toolName ?? 'Tool'}</strong>
+                  <span>{state}</span>
+                </summary>
+                {(input || output) && (
+                  <div className="tool-activity-details">
+                    {input && (
+                      <pre>
+                        <strong>Input</strong>
+                        {'\n'}
+                        {input}
+                      </pre>
+                    )}
+                    {output && (
+                      <pre>
+                        <strong>Output</strong>
+                        {'\n'}
+                        {output}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </details>
+            );
+          })}
+        </section>
+      )}
+      {response && (
+        <section className="conversation-response">
+          <strong className="conversation-section-label">Response</strong>
+          <div className="conversation-part">
+            {headings.length >= 3 && (
+              <nav className="response-toc" aria-label="Response contents">
+                <details>
+                  <summary>On this response · {headings.length} sections</summary>
+                  <ol>
+                    {headings.map((heading, index) => {
+                      const slug = heading
+                        .normalize('NFKD')
+                        .toLowerCase()
+                        .replace(/[^\p{L}\p{N}]+/gu, '-')
+                        .replace(/^-|-$/g, '');
+                      const occurrence = headings.slice(0, index).filter(
+                        (item) =>
+                          item
+                            .normalize('NFKD')
+                            .toLowerCase()
+                            .replace(/[^\p{L}\p{N}]+/gu, '-')
+                            .replace(/^-|-$/g, '') === slug,
+                      ).length;
+                      return (
+                        <li key={`${slug}-${occurrence + 1}`}>
+                          <a href={`#response-${turnSlug}-${slug}-${occurrence + 1}`}>{heading}</a>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </details>
+              </nav>
+            )}
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkAgentResponseFixes]}
+              components={{
+                li: ({ children, node: _node, ...props }) => {
+                  if (props.className !== 'task-list-item') return <li {...props}>{children}</li>;
+                  const checkboxId = `task-checkbox-${turnSlug}-${taskCheckboxIndex++}`;
+                  const childNodes = Children.toArray(children);
+                  const inlineChildren: ReactNode[] = [];
+                  const nestedLists: ReactNode[] = [];
+                  for (const child of childNodes) {
+                    if (isValidElement(child) && (child.type === 'ul' || child.type === 'ol')) {
+                      nestedLists.push(child);
+                    } else if (
+                      isValidElement<{ type?: string; id?: string }>(child) &&
+                      child.type === 'input' &&
+                      child.props.type === 'checkbox'
+                    ) {
+                      inlineChildren.push(cloneElement(child, { id: checkboxId }));
+                    } else {
+                      inlineChildren.push(child);
+                    }
+                  }
+                  return (
+                    <li {...props} className={props.className ?? 'task-list-item'}>
+                      <label className="task-list-label" htmlFor={checkboxId}>
+                        {inlineChildren}
+                      </label>
+                      {nestedLists}
+                    </li>
+                  );
+                },
+                input: ({ checked, node: _node, ...props }) => (
+                  <input
+                    {...props}
+                    type="checkbox"
+                    defaultChecked={Boolean(checked)}
+                    disabled={false}
+                  />
+                ),
+                table: ({ children, node: _node, ...props }) => (
+                  <div className="markdown-table-scroll">
+                    <table {...props}>{children}</table>
+                  </div>
+                ),
+                h2: ({ children, node: _node, ...props }) => (
+                  <h2 id={headingId(String(children))} {...props}>
+                    {children}
+                  </h2>
+                ),
+              }}
+            >
+              {response}
+            </ReactMarkdown>
           </div>
-        );
-      })}
+        </section>
+      )}
+      {turn.role === 'assistant' && turn.status === 'completed' && response && (
+        <footer className="conversation-turn-footer">
+          {response && (
+            <button
+              className="copy-response-button"
+              type="button"
+              title="Copy response"
+              aria-label="Copy response"
+              onClick={() => {
+                void navigator.clipboard.writeText(response).then(() => setCopied(true));
+              }}
+            >
+              {copied ? <Check size={13} /> : <Copy size={13} />}
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          )}
+          {durationLabel && <span className="response-duration">Total time · {durationLabel}</span>}
+          {turn.model && <span className="response-model">Model execute · {turn.model}</span>}
+        </footer>
+      )}
     </article>
   );
 }
@@ -105,7 +296,7 @@ function questionFields(payload: unknown): QuestionField[] {
         type,
         title: typeof title === 'string' && title ? title : key,
         ...(typeof description === 'string' ? { description } : {}),
-        required: Reflect.get(field, 'required') === true,
+        required: Reflect.get(field, 'required') !== false,
         hidden: Reflect.get(field, 'hidden') === true,
         options,
         custom: Reflect.get(field, 'custom') === true,
@@ -148,6 +339,14 @@ export function ApprovalCard({
   const [customValues, setCustomValues] = useState<Record<string, string>>({});
   const [fallbackAnswer, setFallbackAnswer] = useState('{}');
   const [answerError, setAnswerError] = useState('');
+  const missingRequired = fields.some((field) => {
+    if (!field.required || field.hidden) return false;
+    const value = values[field.key];
+    if (value === '__custom') return !(customValues[field.key] ?? '').trim();
+    if (field.type === 'multiselect') return !Array.isArray(value) || value.length === 0;
+    if (field.type === 'boolean') return value !== true;
+    return value === undefined || value === null || value === '';
+  });
   return (
     <section className="approval-card panel">
       <div className="approval-card-heading">
@@ -271,7 +470,11 @@ export function ApprovalCard({
                       </select>
                     ) : field.options.length > 0 ? (
                       <>
-                        <div className="approval-option-list" role="radiogroup" aria-labelledby={id}>
+                        <div
+                          className="approval-option-list"
+                          role="radiogroup"
+                          aria-labelledby={id}
+                        >
                           {field.options.map((option, index) => (
                             <label
                               className={`approval-option${value === option.value ? ' selected' : ''}`}
@@ -284,7 +487,10 @@ export function ApprovalCard({
                                 checked={value === option.value}
                                 required={field.required && index === 0}
                                 onChange={() =>
-                                  setValues((current) => ({ ...current, [field.key]: option.value }))
+                                  setValues((current) => ({
+                                    ...current,
+                                    [field.key]: option.value,
+                                  }))
                                 }
                               />
                               <span className="approval-option-indicator" />
@@ -294,16 +500,22 @@ export function ApprovalCard({
                             </label>
                           ))}
                           {field.custom && (
-                            <label className={`approval-option${value === '__custom' ? ' selected' : ''}`}>
+                            <label
+                              className={`approval-option${value === '__custom' ? ' selected' : ''}`}
+                            >
                               <input
                                 type="radio"
                                 name={id}
                                 value="__custom"
                                 checked={value === '__custom'}
-                                onChange={() => setValues((current) => ({ ...current, [field.key]: '__custom' }))}
+                                onChange={() =>
+                                  setValues((current) => ({ ...current, [field.key]: '__custom' }))
+                                }
                               />
                               <span className="approval-option-indicator" />
-                              <span className="approval-option-copy"><strong>Other…</strong></span>
+                              <span className="approval-option-copy">
+                                <strong>Other…</strong>
+                              </span>
                             </label>
                           )}
                         </div>
@@ -339,7 +551,11 @@ export function ApprovalCard({
               })
           )}
           {answerError && <p className="error-text">{answerError}</p>}
-          <button className="button button-primary" type="submit" disabled={pending}>
+          <button
+            className="button button-primary"
+            type="submit"
+            disabled={pending || (fields.length > 0 && missingRequired)}
+          >
             Submit answer
           </button>
         </form>
@@ -348,41 +564,31 @@ export function ApprovalCard({
   );
 }
 
-export function SessionPage({ sessionId }: { sessionId: string }) {
+export function SessionPage({
+  sessionId,
+  embedded = false,
+  awaitingAgentResponse = false,
+  expectedPrompt = '',
+  onFirstResponse,
+}: {
+  sessionId: string;
+  embedded?: boolean;
+  awaitingAgentResponse?: boolean;
+  expectedPrompt?: string;
+  onFirstResponse?: () => void;
+}) {
   const queryClient = useQueryClient();
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
-  const [message, setMessage] = useState('');
-  const [modelId, setModelId] = useState('');
-  const [modelSearch, setModelSearch] = useState('');
+  const conversationFeedRef = useRef<HTMLDivElement>(null);
   const context = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => apiClient.getSessionContext(sessionId),
   });
+  const taskId = context.data?.task.id;
   const approvals = useQuery({
     queryKey: ['approvals', sessionId],
     queryFn: () => apiClient.listSessionApprovals(sessionId),
-  });
-  const models = useQuery({
-    queryKey: ['models', context.data?.task.id],
-    queryFn: () => {
-      const taskId = context.data?.task.id;
-      return taskId ? apiClient.listModels(taskId) : Promise.resolve([]);
-    },
-    enabled: Boolean(context.data),
-  });
-  const send = useMutation({
-    mutationFn: (text: string) => {
-      const selected = models.data?.find(
-        (model: ProviderModel) => `${model.providerId}/${model.id}` === modelId,
-      );
-      return apiClient.sendMessage(
-        sessionId,
-        text,
-        selected ? { providerId: selected.providerId, modelId: selected.id } : undefined,
-      );
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
   });
   const stop = useMutation({
     mutationFn: () => apiClient.stopSession(sessionId),
@@ -427,23 +633,90 @@ export function SessionPage({ sessionId }: { sessionId: string }) {
           event.eventType === 'session.execution.failed' ||
           event.eventType === 'session.execution.interrupted'
         ) {
-          void queryClient.invalidateQueries({ queryKey: ['session', sessionId] });
+          void Promise.all([
+            queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
+            ...(taskId
+              ? [
+                  queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
+                  queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                ]
+              : []),
+          ]);
         }
       } catch {
         /* Ignore malformed frames; EventSource will reconnect using Last-Event-ID. */
       }
     };
     return () => source.close();
-  }, [queryClient, sessionId]);
+  }, [queryClient, sessionId, taskId]);
 
   const turns = useMemo(() => groupProviderEvents(events.map(toProviderEvent)), [events]);
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = message.trim();
-    if (!value || send.isPending) return;
-    setMessage('');
-    send.mutate(value);
-  }
+
+  useEffect(() => {
+    const prompt = awaitingAgentResponse ? expectedPrompt : '';
+    if (!prompt.trim()) return;
+    const normalizedPrompt = prompt.trim().replace(/\s+/g, ' ');
+    const promptTurnIndex = turns.reduce(
+      (lastIndex: number, turn: ConversationTurn, index: number) =>
+        turn.role === 'user' &&
+        turn.parts.some(
+          (part) =>
+            part.type === 'text' &&
+            (part.content ?? '').trim().replace(/\s+/g, ' ').includes(normalizedPrompt),
+        )
+          ? index
+          : lastIndex,
+      -1,
+    );
+    if (promptTurnIndex < 0) return;
+    const hasAgentActivity = turns
+      .slice(promptTurnIndex + 1)
+      .some(
+        (turn) =>
+          turn.role === 'assistant' &&
+          turn.parts.some(
+            (part) =>
+              (part.type === 'text' && Boolean(part.content?.trim())) ||
+              (part.type === 'tool' &&
+                Boolean(part.toolName || part.toolState || part.input || part.output)),
+          ),
+      );
+    if (hasAgentActivity) onFirstResponse?.();
+  }, [awaitingAgentResponse, expectedPrompt, onFirstResponse, turns]);
+
+  useEffect(() => {
+    const prompt = awaitingAgentResponse ? expectedPrompt : '';
+    if (turns.length === 0 || !prompt.trim()) return;
+    const feed = conversationFeedRef.current;
+    if (!feed) return;
+    const normalizedPrompt = prompt.trim().replace(/\s+/g, ' ');
+    const matchingTurn = turns.reduce<ConversationTurn | undefined>(
+      (lastMatch, turn) =>
+        turn.role === 'user' &&
+        turn.parts.some(
+          (part) =>
+            part.type === 'text' &&
+            (part.content ?? '').trim().replace(/\s+/g, ' ').includes(normalizedPrompt),
+        )
+          ? turn
+          : lastMatch,
+      undefined,
+    );
+    if (!matchingTurn) return;
+    const message = Array.from(feed.querySelectorAll<HTMLElement>('[data-turn-id]')).find(
+      (element) => element.getAttribute('data-turn-id') === matchingTurn.id,
+    );
+    if (message) {
+      const top = message.getBoundingClientRect().top - feed.getBoundingClientRect().top;
+      feed.scrollTo({ top: feed.scrollTop + top, behavior: 'auto' });
+    }
+  }, [awaitingAgentResponse, expectedPrompt, turns]);
+
+  useEffect(() => {
+    if (turns.length === 0 || awaitingAgentResponse) return;
+    const feed = conversationFeedRef.current;
+    if (feed) feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
+  }, [awaitingAgentResponse, turns]);
 
   if (context.isPending)
     return (
@@ -462,29 +735,35 @@ export function SessionPage({ sessionId }: { sessionId: string }) {
   const isRunning =
     context.data.execution.status === 'running' || context.data.execution.status === 'starting';
   return (
-    <main className="page-shell session-shell">
-      <header className="topbar">
-        <a className="brand" href="/projects">
-          <span className="brand-mark">F</span>
-          <span>ForgeLane</span>
-        </a>
-        <div className="topbar-actions">
-          <span className="connection-state">
-            <i className={connected ? 'online' : ''} />
-            {connected ? 'Live' : 'Reconnecting'}
-          </span>
-          <NotificationBell />
-        </div>
-      </header>
+    <main className={`page-shell session-shell${embedded ? ' embedded-session' : ''}`}>
+      {!embedded && (
+        <header className="topbar">
+          <a className="brand" href="/projects">
+            <span className="brand-mark">F</span>
+            <span>ForgeLane</span>
+          </a>
+          <div className="topbar-actions">
+            <span className="connection-state">
+              <i className={connected ? 'online' : ''} />
+              {connected ? 'Live' : 'Reconnecting'}
+            </span>
+            <NotificationBell />
+          </div>
+        </header>
+      )}
       <section className="session-content">
-        <a className="back-link" href={`/tasks/${context.data.task.id}`}>
-          <ArrowLeft size={15} /> {context.data.task.title}
-        </a>
+        {!embedded && (
+          <a className="back-link" href={`/tasks/${context.data.task.id}`}>
+            <ArrowLeft size={15} /> {context.data.task.title}
+          </a>
+        )}
         <div className="session-heading">
           <div>
-            <p className="eyebrow">
-              OPENCODE SESSION · {context.data.execution.status.toUpperCase()}
-            </p>
+            {context.data.execution.status !== 'completed' && (
+              <p className="eyebrow">
+                OPENCODE SESSION · {context.data.execution.status.toUpperCase()}
+              </p>
+            )}
             <h1>{context.data.session.title}</h1>
           </div>
           {isRunning && (
@@ -498,7 +777,33 @@ export function SessionPage({ sessionId }: { sessionId: string }) {
             </button>
           )}
         </div>
-        <div className="conversation-feed" aria-live="polite">
+        <div className="conversation-feed" aria-live="polite" ref={conversationFeedRef}>
+          {turns.every(
+            (turn) =>
+              !turn.parts.some(
+                (part) =>
+                  ((part.type === 'text' || part.type === 'reasoning') &&
+                    Boolean(part.content?.trim())) ||
+                  (part.type === 'tool' &&
+                    Boolean(part.toolName || part.toolState || part.input || part.output)),
+              ),
+          ) && <div className="state-panel">Waiting for the agent to respond…</div>}
+          {turns.map((turn) => (
+            <TurnView key={turn.id} turn={turn} />
+          ))}
+          {awaitingAgentResponse && (
+            <div
+              className="agent-progress agent-response-progress"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="agent-progress-spinner" aria-hidden="true" />
+              <span>
+                <strong>OpenCode is working</strong>
+                <small>Waiting for the agent’s first response…</small>
+              </span>
+            </div>
+          )}
           {approvals.data?.map((approval) => (
             <ApprovalCard
               key={approval.id}
@@ -510,59 +815,7 @@ export function SessionPage({ sessionId }: { sessionId: string }) {
           {resolve.isError && (
             <p className="error-text">Approval failed: {resolve.error.message}</p>
           )}
-          {turns.every((turn) => turn.parts.every((part) => part.type === 'other')) && (
-            <div className="state-panel">Waiting for the agent to respond…</div>
-          )}
-          {turns.filter((turn) => turn.parts.some((part) => part.type !== 'other')).map((turn) => (
-            <TurnView key={turn.id} turn={turn} />
-          ))}
         </div>
-        <form className="composer panel" onSubmit={submit}>
-          <textarea
-            value={message}
-            onChange={(event) => setMessage(event.target.value)}
-            placeholder="Message the agent…"
-            rows={3}
-            disabled={!isRunning}
-          />
-          <footer>
-            <label className="model-field">
-              <span>Model</span>
-              <input
-                value={modelSearch}
-                onChange={(event) => setModelSearch(event.target.value)}
-                placeholder="Search models…"
-              />
-              <select value={modelId} onChange={(event) => setModelId(event.target.value)}>
-                <option value="">Current model</option>
-                {models.data
-                  ?.filter(
-                    (model) =>
-                      model.enabled &&
-                      `${model.name} ${model.providerId} ${model.id}`
-                        .toLowerCase()
-                        .includes(modelSearch.toLowerCase()),
-                  )
-                  .map((model) => (
-                    <option
-                      key={`${model.providerId}/${model.id}`}
-                      value={`${model.providerId}/${model.id}`}
-                    >
-                      {model.name} · {model.providerId}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <button
-              className="button button-primary"
-              type="submit"
-              disabled={!message.trim() || send.isPending || !isRunning}
-            >
-              <Send size={15} /> {send.isPending ? 'Sending…' : 'Send'}
-            </button>
-          </footer>
-          {send.isError && <p className="error-text">Message failed: {send.error.message}</p>}
-        </form>
       </section>
     </main>
   );
