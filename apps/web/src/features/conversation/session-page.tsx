@@ -592,12 +592,14 @@ export function SessionPage({
   sessionId,
   embedded = false,
   awaitingAgentResponse = false,
+  awaitingSince,
   expectedPrompt = '',
   onFirstResponse,
 }: {
   sessionId: string;
   embedded?: boolean;
   awaitingAgentResponse?: boolean;
+  awaitingSince?: number | undefined;
   expectedPrompt?: string;
   onFirstResponse?: () => void;
 }) {
@@ -683,6 +685,7 @@ export function SessionPage({
     const promptTurnIndex = turns.reduce(
       (lastIndex: number, turn: ConversationTurn, index: number) =>
         turn.role === 'user' &&
+        (awaitingSince === undefined || (turn.startedAt ?? 0) >= awaitingSince) &&
         turn.parts.some(
           (part) =>
             part.type === 'text' &&
@@ -706,7 +709,7 @@ export function SessionPage({
           ),
       );
     if (hasAgentActivity) onFirstResponse?.();
-  }, [awaitingAgentResponse, expectedPrompt, onFirstResponse, turns]);
+  }, [awaitingAgentResponse, awaitingSince, expectedPrompt, onFirstResponse, turns]);
 
   useEffect(() => {
     const prompt = awaitingAgentResponse ? expectedPrompt : '';
@@ -717,6 +720,7 @@ export function SessionPage({
     const matchingTurn = turns.reduce<ConversationTurn | undefined>(
       (lastMatch, turn) =>
         turn.role === 'user' &&
+        (awaitingSince === undefined || (turn.startedAt ?? 0) >= awaitingSince) &&
         turn.parts.some(
           (part) =>
             part.type === 'text' &&
@@ -734,7 +738,7 @@ export function SessionPage({
       const top = message.getBoundingClientRect().top - feed.getBoundingClientRect().top;
       feed.scrollTo({ top: feed.scrollTop + top, behavior: 'auto' });
     }
-  }, [awaitingAgentResponse, expectedPrompt, turns]);
+  }, [awaitingAgentResponse, awaitingSince, expectedPrompt, turns]);
 
   useEffect(() => {
     if (turns.length === 0) return;
@@ -779,6 +783,9 @@ export function SessionPage({
               <i className={connected ? 'online' : ''} />
               {connected ? 'Live' : 'Reconnecting'}
             </span>
+            <a className="topbar-settings-link mobile-only" href="/settings">
+              Settings
+            </a>
             <NotificationBell />
           </div>
         </header>

@@ -13,6 +13,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [reviewEditorOpen, setReviewEditorOpen] = useState(false);
   const [awaitingAgentResponse, setAwaitingAgentResponse] = useState(false);
+  const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
   const [pendingPrompt, setPendingPrompt] = useState('');
   const reviewFeedbackRef = useRef<HTMLTextAreaElement>(null);
   const task = useQuery({ queryKey: ['task', taskId], queryFn: () => apiClient.getTask(taskId) });
@@ -31,6 +32,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const start = useMutation({
     onMutate: () => {
       setAwaitingAgentResponse(true);
+      setAwaitingSince(Math.floor(Date.now() / 1000));
       setPendingPrompt(task.data?.description?.trim() || task.data?.title || '');
     },
     mutationFn: () => {
@@ -48,6 +50,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     },
     onError: () => {
       setAwaitingAgentResponse(false);
+      setAwaitingSince(undefined);
       setPendingPrompt('');
     },
   });
@@ -67,6 +70,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const requestChanges = useMutation({
     onMutate: () => {
       setAwaitingAgentResponse(true);
+      setAwaitingSince(Math.floor(Date.now() / 1000));
       setPendingPrompt(reviewFeedback);
       setReviewEditorOpen(false);
     },
@@ -96,6 +100,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     },
     onError: () => {
       setAwaitingAgentResponse(false);
+      setAwaitingSince(undefined);
       setPendingPrompt('');
       setReviewEditorOpen(true);
     },
@@ -122,7 +127,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
           <span className="brand-mark">F</span>
           <span>ForgeLane</span>
         </a>
-        <NotificationBell />
+        <div className="topbar-actions">
+          <a className="topbar-settings-link mobile-only" href="/settings">Settings</a>
+          <NotificationBell />
+        </div>
       </header>
       <section className="page-content task-detail-content">
         <header className="task-sticky-header">
@@ -279,8 +287,12 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   sessionId={activeSession.data.session.id}
                   embedded
                   awaitingAgentResponse={awaitingAgentResponse}
+                  awaitingSince={awaitingSince}
                   expectedPrompt={pendingPrompt}
-                  onFirstResponse={() => setAwaitingAgentResponse(false)}
+                  onFirstResponse={() => {
+                    setAwaitingAgentResponse(false);
+                    setAwaitingSince(undefined);
+                  }}
                 />
               ) : task.data.currentExecutionId ? (
                 <p className="muted">Loading the active session…</p>
@@ -316,8 +328,12 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                     sessionId={activeSession.data.session.id}
                     embedded
                     awaitingAgentResponse={awaitingAgentResponse}
+                    awaitingSince={awaitingSince}
                     expectedPrompt={pendingPrompt}
-                    onFirstResponse={() => setAwaitingAgentResponse(false)}
+                    onFirstResponse={() => {
+                      setAwaitingAgentResponse(false);
+                      setAwaitingSince(undefined);
+                    }}
                   />
                 ) : (
                   <p className="muted">Loading the latest session…</p>

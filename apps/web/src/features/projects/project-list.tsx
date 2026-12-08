@@ -38,7 +38,12 @@ export function ProjectListPage() {
           <span>ForgeLane</span>
         </a>
         <span className="topbar-caption">AI coding workspace</span>
-        <NotificationBell />
+        <div className="topbar-actions">
+          <a className="topbar-settings-link mobile-only" href="/settings">
+            Settings
+          </a>
+          <NotificationBell />
+        </div>
       </header>
       <section className="page-content">
         <div className="page-heading">
