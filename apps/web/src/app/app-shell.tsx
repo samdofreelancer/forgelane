@@ -20,7 +20,13 @@ import { apiClient } from '../lib/api-client';
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isNavigating = useRouterState({ select: (state) => state.status === 'pending' });
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem('forgelane:sidebar-collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const taskId = location.pathname.match(/^\/tasks\/([^/]+)/)?.[1];
   const routeProjectId = location.pathname.match(/^\/projects\/([^/]+)\/board/)?.[1];
@@ -47,6 +53,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     return priority(a.status) - priority(b.status) || b.updatedAt.getTime() - a.updatedAt.getTime();
   });
   const visibleTasks = recentTasks.slice(0, 6);
+  const updateSidebarCollapsed = (collapsed: boolean) => {
+    setSidebarCollapsed(collapsed);
+    try {
+      window.localStorage.setItem('forgelane:sidebar-collapsed', String(collapsed));
+    } catch {
+      // Storage may be unavailable; retain the in-memory preference for this visit.
+    }
+  };
   const activeTask = taskId ? recentTasks.find((item) => item.id === taskId) : undefined;
   if (activeTask && !visibleTasks.some((item) => item.id === activeTask.id)) {
     visibleTasks[visibleTasks.length - 1] = activeTask;
@@ -77,7 +91,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!sidebarCollapsed}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            onClick={() => updateSidebarCollapsed(!sidebarCollapsed)}
           >
             {sidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
           </button>

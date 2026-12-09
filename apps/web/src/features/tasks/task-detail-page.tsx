@@ -5,6 +5,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { apiClient } from '../../lib/api-client';
 import { SessionPage } from '../conversation/session-page';
+import { ModelCombobox } from './model-combobox';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -19,8 +20,20 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
   const [pendingPrompt, setPendingPrompt] = useState('');
   const [sessionMetadata, setSessionMetadata] = useState<{ provider: string; model?: string }>();
-  const [agentPanelCollapsed, setAgentPanelCollapsed] = useState(false);
-  const [taskPaneCollapsed, setTaskPaneCollapsed] = useState(false);
+  const [agentPanelCollapsed, setAgentPanelCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(`forgelane:ai-workspace-collapsed:${taskId}`) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [taskPaneCollapsed, setTaskPaneCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(`forgelane:task-pane-collapsed:${taskId}`) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [taskDetailsCollapsed, setTaskDetailsCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(`forgelane:task-details-collapsed:${taskId}`) !== 'false';
@@ -72,6 +85,24 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       // Storage may be unavailable; retain the in-memory preference for this visit.
     }
   }, [taskDetailsCollapsed, taskId]);
+  const updateTaskPaneCollapsed = (collapsed: boolean) => {
+    // Write synchronously in the interaction handler so an immediate reload
+    // cannot race a post-render effect.
+    setTaskPaneCollapsed(collapsed);
+    try {
+      window.localStorage.setItem(`forgelane:task-pane-collapsed:${taskId}`, String(collapsed));
+    } catch {
+      // Storage may be unavailable; retain the in-memory preference for this visit.
+    }
+  };
+  const updateAgentPanelCollapsed = (collapsed: boolean) => {
+    setAgentPanelCollapsed(collapsed);
+    try {
+      window.localStorage.setItem(`forgelane:ai-workspace-collapsed:${taskId}`, String(collapsed));
+    } catch {
+      // Storage may be unavailable; retain the in-memory preference for this visit.
+    }
+  };
   const activeModelIdentity = sessionMetadata?.model?.split(' · ');
   const activeModelValue =
     activeModelIdentity && activeModelIdentity.length > 1
@@ -310,7 +341,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
           type="button"
           className={mobilePanel === 'agent' ? 'active' : ''}
           onClick={() => {
-            setAgentPanelCollapsed(false);
+            updateAgentPanelCollapsed(false);
             setMobilePanel('agent');
           }}
         >
@@ -338,8 +369,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                 aria-label="Collapse Task pane"
                 title="Collapse Task pane"
                 onClick={() => {
-                  setTaskPaneCollapsed(true);
-                  setAgentPanelCollapsed(false);
+                  updateTaskPaneCollapsed(true);
+                  updateAgentPanelCollapsed(false);
                   setMobilePanel('agent');
                 }}
               >
@@ -356,7 +387,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   className="button button-quiet button-compact"
                   type="button"
                   aria-label="Expand AI workspace"
-                  onClick={() => setAgentPanelCollapsed(false)}
+                  onClick={() => updateAgentPanelCollapsed(false)}
                 >
                   Expand AI workspace →
                 </button>
@@ -556,7 +587,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   className="button button-quiet button-compact task-pane-expand-button"
                   aria-label="Expand Task pane"
                   onClick={() => {
-                    setTaskPaneCollapsed(false);
+                    updateTaskPaneCollapsed(false);
                     setMobilePanel('task');
                   }}
                 >
@@ -589,8 +620,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                 aria-label="Collapse AI Agent workspace"
                 title="Collapse AI Agent workspace"
                 onClick={() => {
-                  setAgentPanelCollapsed(true);
-                  setTaskPaneCollapsed(false);
+                  updateAgentPanelCollapsed(true);
+                  updateTaskPaneCollapsed(false);
                 }}
               >
                 ⇥
@@ -735,80 +766,13 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                     allowMessage
                     messageModel={effectiveSelectedModelPayload}
                     modelSelector={
-                      <div className="model-combobox task-composer-model-combobox">
-                        <button
-                          type="button"
-                          className="model-combobox-trigger task-model-trigger"
-                          aria-label={`Model for follow-up: ${effectiveSelectedModelLabel}`}
-                          aria-expanded={followUpModelOpen}
-                          aria-haspopup="listbox"
-                          ref={followUpModelTriggerRef}
-                          onClick={() => {
-                            setModelSearch('');
-                            setFollowUpModelOpen((open) => !open);
-                          }}
-                        >
-                          <span>{effectiveSelectedModelLabel}</span>
-                          <span aria-hidden="true">▾</span>
-                        </button>
-                        {followUpModelOpen && (
-                          <div
-                            className="model-combobox-menu task-model-combobox-portal"
-                            ref={followUpModelMenuRef}
-                          >
-                            <input
-                              aria-label="Search follow-up models"
-                              value={modelSearch}
-                              onChange={(event) => setModelSearch(event.target.value)}
-                              placeholder="Search models…"
-                            />
-                            <div
-                              className="model-combobox-options"
-                              role="listbox"
-                              aria-label="Available models"
-                            >
-                              <button
-                                type="button"
-                                role="option"
-                                aria-selected={!effectiveSelectedModel}
-                                onClick={() => {
-                                  setSelectedModel('');
-                                  setFollowUpModelOpen(false);
-                                  setModelSearch('');
-                                }}
-                              >
-                                Provider default
-                              </button>
-                              {models.data
-                                ?.filter(
-                                  (model) =>
-                                    model.enabled &&
-                                    `${model.name} ${model.providerId} ${model.id}`
-                                      .toLowerCase()
-                                      .includes(modelSearch.toLowerCase()),
-                                )
-                                .map((model) => {
-                                  const value = `${model.providerId}/${model.id}`;
-                                  return (
-                                    <button
-                                      type="button"
-                                      role="option"
-                                      aria-selected={effectiveSelectedModel === value}
-                                      key={value}
-                                      onClick={() => {
-                                        setSelectedModel(value);
-                                        setFollowUpModelOpen(false);
-                                        setModelSearch('');
-                                      }}
-                                    >
-                                      {model.name} · {model.providerId}
-                                    </button>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      <ModelCombobox
+                        models={models.data ?? []}
+                        value={effectiveSelectedModel}
+                        label={effectiveSelectedModelLabel}
+                        onChange={setSelectedModel}
+                        ariaLabel={`Model for follow-up: ${effectiveSelectedModelLabel}`}
+                      />
                     }
                     showStopControl={false}
                     quickPrompts={[
@@ -916,77 +880,13 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                       Review the agent's work before approving.
                     </span>
                     <div className="review-model-field">
-                      <div className="model-combobox">
-                        <button
-                          type="button"
-                          className="model-combobox-trigger task-model-trigger"
-                          aria-label={`Model for follow-up: ${effectiveSelectedModelLabel}`}
-                          aria-expanded={followUpModelOpen}
-                          aria-haspopup="listbox"
-                          ref={followUpModelTriggerRef}
-                          onClick={() => {
-                            setModelSearch('');
-                            setFollowUpModelOpen((open) => !open);
-                          }}
-                        >
-                          <span>{effectiveSelectedModelLabel}</span>
-                          <span aria-hidden="true">▾</span>
-                        </button>
-                        {followUpModelOpen && (
-                          <div className="model-combobox-menu" ref={followUpModelMenuRef}>
-                            <input
-                              aria-label="Search follow-up models"
-                              value={modelSearch}
-                              onChange={(event) => setModelSearch(event.target.value)}
-                              placeholder="Search models…"
-                            />
-                            <div
-                              className="model-combobox-options"
-                              role="listbox"
-                              aria-label="Available models"
-                            >
-                              <button
-                                type="button"
-                                role="option"
-                                aria-selected={!effectiveSelectedModel}
-                                onClick={() => {
-                                  setSelectedModel('');
-                                  setFollowUpModelOpen(false);
-                                  setModelSearch('');
-                                }}
-                              >
-                                Provider default
-                              </button>
-                              {models.data
-                                ?.filter(
-                                  (model) =>
-                                    model.enabled &&
-                                    `${model.name} ${model.providerId} ${model.id}`
-                                      .toLowerCase()
-                                      .includes(modelSearch.toLowerCase()),
-                                )
-                                .map((model) => {
-                                  const value = `${model.providerId}/${model.id}`;
-                                  return (
-                                    <button
-                                      type="button"
-                                      role="option"
-                                      aria-selected={effectiveSelectedModel === value}
-                                      key={value}
-                                      onClick={() => {
-                                        setSelectedModel(value);
-                                        setFollowUpModelOpen(false);
-                                        setModelSearch('');
-                                      }}
-                                    >
-                                      {model.name} · {model.providerId}
-                                    </button>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                      <ModelCombobox
+                        models={models.data ?? []}
+                        value={effectiveSelectedModel}
+                        label={effectiveSelectedModelLabel}
+                        onChange={setSelectedModel}
+                        ariaLabel={`Model for follow-up: ${effectiveSelectedModelLabel}`}
+                      />
                     </div>
                     <div className="review-composer-actions">
                       <button

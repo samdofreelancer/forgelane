@@ -125,7 +125,7 @@ describe('task detail workspace navigation', () => {
     );
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const rendered = render(
       <QueryClientProvider client={client}>
         <AppShell>
           <TaskDetailPage taskId={currentTaskId} />
@@ -174,7 +174,18 @@ describe('task detail workspace navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     expect(screen.queryByText('Recent review task')).toBeNull();
+    expect(window.localStorage.getItem('forgelane:sidebar-collapsed')).toBe('true');
     expect(screen.getByRole('link', { name: 'Project board' })).toBeTruthy();
+    rendered.unmount();
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={currentTaskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('button', { name: 'Expand sidebar' });
+    expect(screen.queryByText('Recent review task')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(await screen.findByText('Recent review task')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open workspace navigation' }));
@@ -602,6 +613,9 @@ describe('task detail workspace navigation', () => {
     });
     expect(modelTrigger.getAttribute('aria-haspopup')).toBe('listbox');
     fireEvent.click(modelTrigger);
+    const modelMenu = await screen.findByRole('listbox', { name: 'Available models' });
+    expect(modelMenu.parentElement?.parentElement).toBe(document.body);
+    expect(modelMenu.parentElement?.getAttribute('style')).toContain('position: fixed');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search follow-up models' }), {
       target: { value: 'Claude' },
     });
@@ -661,7 +675,7 @@ describe('task detail workspace navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { container } = render(
+    const { container, unmount } = render(
       <QueryClientProvider client={client}>
         <AppShell>
           <TaskDetailPage taskId={taskId} />
@@ -692,27 +706,54 @@ describe('task detail workspace navigation', () => {
     expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Task pane' }));
     expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(true);
+    expect(window.localStorage.getItem(`forgelane:task-pane-collapsed:${taskId}`)).toBe('true');
     expect(container.querySelector('.task-context-panel')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Expand Task pane' })).toBeTruthy();
     expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
       false,
     );
+    unmount();
+
+    const reloaded = render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('heading', { name: 'Task workspace test' });
+    const reloadedWorkspaceGrid = reloaded.container.querySelector('.task-workspace-grid');
+    expect(reloadedWorkspaceGrid?.classList.contains('task-pane-collapsed')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Expand Task pane' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Expand Task pane' }));
-    expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(false);
+    expect(reloadedWorkspaceGrid?.classList.contains('task-pane-collapsed')).toBe(false);
     expect(screen.getByRole('button', { name: 'Collapse Task pane' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse AI Agent workspace' }));
-    expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
-      true,
+    expect(
+      reloaded.container.querySelector('.agent-workspace')?.classList.contains('is-collapsed'),
+    ).toBe(true);
+    expect(window.localStorage.getItem(`forgelane:ai-workspace-collapsed:${taskId}`)).toBe('true');
+    reloaded.unmount();
+    const aiWorkspaceReloaded = render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
     );
+    await screen.findByRole('button', { name: 'Expand AI workspace' });
+    expect(
+      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('is-collapsed'),
+    ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Expand AI workspace' }));
-    expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
-      false,
-    );
+    expect(
+      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('is-collapsed'),
+    ).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'AI Agent' }));
-    expect(container.querySelector('.agent-workspace')?.classList.contains('mobile-active')).toBe(
-      true,
-    );
+    expect(
+      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('mobile-active'),
+    ).toBe(true);
 
     expect(
       fetchMock.mock.calls.some(
