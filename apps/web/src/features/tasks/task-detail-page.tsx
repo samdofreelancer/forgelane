@@ -876,7 +876,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                     />
                   </div>
                   <div className="review-composer-footer task-composer-toolbar">
-                    <span className="task-composer-context">
+                    <span className="task-composer-context review-helper-text">
                       Review the agent's work before approving.
                     </span>
                     <div className="review-model-field">

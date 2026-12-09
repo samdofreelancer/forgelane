@@ -1026,7 +1026,11 @@ export function SessionPage({
             )}
           </div>
         ) : null}
-        <div className="conversation-feed" aria-live="polite" ref={conversationFeedRef}>
+        <div
+          className={`conversation-feed${embedded ? ' task-conversation-scroll' : ''}`}
+          aria-live="polite"
+          ref={conversationFeedRef}
+        >
           {turns.every(
             (turn) =>
               !turn.parts.some(

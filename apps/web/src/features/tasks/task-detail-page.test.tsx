@@ -268,8 +268,12 @@ describe('task detail workspace navigation', () => {
         expect(feedbackInput.getAttribute('aria-label')).toBe('Review feedback');
         expect(screen.queryByText('Feedback required')).toBeNull();
         const modelTrigger = screen.getByRole('button', { name: /Provider default/ });
+        expect(modelTrigger.getAttribute('title')).toBe('Provider default');
         expect(modelTrigger.closest('.review-composer-footer')).toBe(
           approveButton.closest('.review-composer-footer'),
+        );
+        expect(screen.getByText("Review the agent's work before approving.").className).toContain(
+          'review-helper-text',
         );
       } else {
         await screen.findByText('Waiting for the agent session to start…');
@@ -351,6 +355,7 @@ describe('task detail workspace navigation', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 4 · anthropic' }));
     expect(modelTrigger.getAttribute('aria-expanded')).toBe('false');
     expect(modelTrigger.textContent).toContain('Claude Sonnet 4 · anthropic');
+    expect(modelTrigger.getAttribute('title')).toBe('Claude Sonnet 4 · anthropic');
     expect(
       screen.getByRole('button', {
         name: 'Model for follow-up: Claude Sonnet 4 · anthropic',
@@ -602,6 +607,7 @@ describe('task detail workspace navigation', () => {
     expect(workspace?.closest('.task-detail-shell')).toBeTruthy();
     expect(workspace?.classList.contains('review-workspace')).toBe(true);
     expect(feed?.parentElement?.classList.contains('session-content')).toBe(true);
+    expect(feed?.classList.contains('task-conversation-scroll')).toBe(true);
     expect(composer?.parentElement).toBe(feed?.parentElement);
     expect(
       screen.getByRole('button', { name: 'Model for follow-up: Provider default' }),

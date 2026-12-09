@@ -152,6 +152,7 @@ export function ModelCombobox({ models, value, label, onChange, ariaLabel }: Mod
         type="button"
         className="model-combobox-trigger task-model-trigger"
         aria-label={ariaLabel}
+        title={label}
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => (open ? setOpen(false) : openMenu())}
