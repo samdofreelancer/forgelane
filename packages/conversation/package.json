@@ -1,0 +1,16 @@
+{
+  "name": "@forgelane/conversation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@forgelane/agent-core": "workspace:*"
+  },
+  "scripts": {
+    "test": "vitest run --root ../.. packages/conversation/src",
+    "build": "tsc --noEmit -p ../../tsconfig.json"
+  }
+}
