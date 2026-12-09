@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { apiClient } from '../../lib/api-client';
 import { SessionPage } from '../conversation/session-page';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
@@ -9,6 +10,12 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const [selectedModel, setSelectedModel] = useState('');
   const [modelSearch, setModelSearch] = useState('');
   const [followUpModelOpen, setFollowUpModelOpen] = useState(false);
+  const [followUpModelPosition, setFollowUpModelPosition] = useState({
+    top: 0,
+    left: 0,
+    width: 240,
+  });
+  const followUpModelTriggerRef = useRef<HTMLButtonElement>(null);
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [awaitingAgentResponse, setAwaitingAgentResponse] = useState(false);
   const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
@@ -375,7 +382,23 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           aria-label={`Model for follow-up: ${selectedModel || 'Provider default'}`}
                           aria-expanded={followUpModelOpen}
                           aria-haspopup="listbox"
-                          onClick={() => setFollowUpModelOpen((open) => !open)}
+                          onClick={() => {
+                            if (followUpModelOpen) {
+                              setFollowUpModelOpen(false);
+                              return;
+                            }
+                            const bounds = followUpModelTriggerRef.current?.getBoundingClientRect();
+                            if (bounds) {
+                              setFollowUpModelPosition({
+                                top: bounds.top - 5,
+                                left: bounds.left,
+                                width: Math.max(bounds.width, 240),
+                              });
+                            }
+                            setModelSearch('');
+                            setFollowUpModelOpen(true);
+                          }}
+                          ref={followUpModelTriggerRef}
                         >
                           <span>
                             {selectedModel
@@ -391,65 +414,73 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           </span>
                           <span aria-hidden="true">▾</span>
                         </button>
-                        {followUpModelOpen && (
-                          <div className="model-combobox-menu">
-                            <input
-                              aria-label="Search follow-up models"
-                              value={modelSearch}
-                              onChange={(event) => setModelSearch(event.target.value)}
-                              placeholder="Search models…"
-                            />
+                        {followUpModelOpen &&
+                          createPortal(
                             <div
-                              className="model-combobox-options"
-                              role="listbox"
-                              aria-label="Available models"
+                              className="model-combobox-menu task-model-combobox-portal"
+                              style={{
+                                position: 'fixed',
+                                top: followUpModelPosition.top,
+                                left: followUpModelPosition.left,
+                                width: followUpModelPosition.width,
+                                transform: 'translateY(-100%)',
+                              }}
                             >
-                              <button
-                                type="button"
-                                role="option"
-                                aria-selected={!selectedModel}
-                                onClick={() => {
-                                  setSelectedModel('');
-                                  setFollowUpModelOpen(false);
-                                  setModelSearch('');
-                                }}
+                              <input
+                                aria-label="Search follow-up models"
+                                value={modelSearch}
+                                onChange={(event) => setModelSearch(event.target.value)}
+                                placeholder="Search models…"
+                              />
+                              <div
+                                className="model-combobox-options"
+                                role="listbox"
+                                aria-label="Available models"
                               >
-                                Provider default
-                              </button>
-                              {models.data
-                                ?.filter(
-                                  (model) =>
-                                    model.enabled &&
-                                    `${model.name} ${model.providerId} ${model.id}`
-                                      .toLowerCase()
-                                      .includes(modelSearch.toLowerCase()),
-                                )
-                                .map((model) => {
-                                  const value = `${model.providerId}/${model.id}`;
-                                  return (
-                                    <button
-                                      type="button"
-                                      role="option"
-                                      aria-selected={selectedModel === value}
-                                      key={value}
-                                      onClick={() => {
-                                        setSelectedModel(value);
-                                        setFollowUpModelOpen(false);
-                                        setModelSearch('');
-                                      }}
-                                    >
-                                      {model.name} · {model.providerId}
-                                    </button>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        )}
+                                <button
+                                  type="button"
+                                  role="option"
+                                  aria-selected={!selectedModel}
+                                  onClick={() => {
+                                    setSelectedModel('');
+                                    setFollowUpModelOpen(false);
+                                    setModelSearch('');
+                                  }}
+                                >
+                                  Provider default
+                                </button>
+                                {models.data
+                                  ?.filter(
+                                    (model) =>
+                                      model.enabled &&
+                                      `${model.name} ${model.providerId} ${model.id}`
+                                        .toLowerCase()
+                                        .includes(modelSearch.toLowerCase()),
+                                  )
+                                  .map((model) => {
+                                    const value = `${model.providerId}/${model.id}`;
+                                    return (
+                                      <button
+                                        type="button"
+                                        role="option"
+                                        aria-selected={selectedModel === value}
+                                        key={value}
+                                        onClick={() => {
+                                          setSelectedModel(value);
+                                          setFollowUpModelOpen(false);
+                                          setModelSearch('');
+                                        }}
+                                      >
+                                        {model.name} · {model.providerId}
+                                      </button>
+                                    );
+                                  })}
+                              </div>
+                            </div>,
+                            document.body,
+                          )}
                       </div>
                     </div>
-                    <span id="review-feedback-guidance" className="review-feedback-guidance">
-                      {reviewFeedback.trim() ? 'Ready to request changes' : 'Feedback required'}
-                    </span>
                     <div className="review-composer-actions">
                       <button
                         className="button button-quiet button-compact"
@@ -467,7 +498,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                             ? 'Request changes'
                             : 'Enter feedback to request changes'
                         }
-                        aria-describedby="review-feedback-guidance"
                         disabled={
                           !reviewFeedback.trim() || approve.isPending || requestChanges.isPending
                         }

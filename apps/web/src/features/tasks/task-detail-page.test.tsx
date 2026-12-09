@@ -241,10 +241,7 @@ describe('task detail workspace navigation', () => {
         expect(
           screen.getByPlaceholderText('Ask for a change, clarification, or another improvement…'),
         ).toBeTruthy();
-        expect(screen.getByText('Feedback required').className).toBe('review-feedback-guidance');
-        expect(
-          screen.getByText('Feedback required').closest('.review-composer-footer'),
-        ).toBeTruthy();
+        expect(screen.queryByText('Feedback required')).toBeNull();
         const modelTrigger = screen.getByRole('button', { name: /Provider default/ });
         expect(modelTrigger.closest('.review-composer-footer')).toBe(
           approveButton.closest('.review-composer-footer'),
@@ -275,7 +272,19 @@ describe('task detail workspace navigation', () => {
       if (url === `/api/tasks/${currentTaskId}`)
         return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
       if (url === `/api/tasks/${currentTaskId}/models`)
-        return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: 'claude-sonnet-4',
+                providerId: 'anthropic',
+                name: 'Claude Sonnet 4',
+                enabled: true,
+              },
+            ]),
+            { status: 200 },
+          ),
+        );
       if (url === `/api/projects/${projectId}/tasks`)
         return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
       if (url === '/api/action-required')
@@ -306,6 +315,15 @@ describe('task detail workspace navigation', () => {
     );
 
     const feedback = await screen.findByRole('textbox', { name: 'Review feedback' });
+    const modelTrigger = screen.getByRole('button', {
+      name: 'Model for follow-up: Provider default',
+    });
+    fireEvent.click(modelTrigger);
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('true');
+    expect(await screen.findByRole('listbox', { name: 'Available models' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 4 · anthropic' }));
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(modelTrigger.textContent).toContain('Claude Sonnet 4 · anthropic');
     fireEvent.change(feedback, { target: { value: 'Add an integration test' } });
     fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
 
@@ -319,6 +337,7 @@ describe('task detail workspace navigation', () => {
       if (!request) throw new Error('Expected review feedback request');
       expect(JSON.parse(String((request[1] as RequestInit).body))).toEqual({
         feedback: 'Add an integration test',
+        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4' },
       });
     });
   });
@@ -398,6 +417,7 @@ describe('task detail workspace navigation', () => {
     const workspace = container.querySelector('.task-conversation-workspace');
     const feed = workspace?.querySelector('.embedded-session .conversation-feed');
     expect(workspace).toBeTruthy();
+    expect(workspace?.closest('.task-detail-shell')).toBeTruthy();
     expect(workspace?.classList.contains('review-workspace')).toBe(true);
     expect(feed?.parentElement?.classList.contains('session-content')).toBe(true);
     expect(composer?.parentElement).toBe(feed?.parentElement);

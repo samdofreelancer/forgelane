@@ -36,6 +36,23 @@ function remarkAgentResponseFixes() {
   };
 }
 
+function toolParameterSummary(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const candidates = ['command', 'filePath', 'path', 'pattern', 'query', 'searchQuery', 'url'];
+  for (const key of candidates) {
+    const value = Reflect.get(input, key);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function markdownNodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(markdownNodeText).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return markdownNodeText(node.props.children);
+  return '';
+}
+
 interface StreamEvent {
   id: number;
   eventType: string;
@@ -98,6 +115,7 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
       : undefined;
   const latestToolState = latestTool?.toolState ?? 'Activity';
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   if (!response && toolParts.length === 0) return null;
   const duration =
     turn.role === 'assistant' && turn.status === 'completed' && turn.startedAt && turn.completedAt
@@ -155,6 +173,7 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
             {toolParts.map((part) => {
               const state = part.toolState ?? 'Activity';
               const stateClass = state.toLowerCase().replace(/[^a-z]+/g, '-');
+              const parameterSummary = toolParameterSummary(part.input);
               const input =
                 part.input === undefined ? undefined : JSON.stringify(part.input, null, 2);
               const output =
@@ -164,7 +183,12 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
                   <summary>
                     <span className={`tool-activity-status ${stateClass}`} aria-hidden="true" />
                     <strong>{part.toolName ?? 'Tool'}</strong>
-                    <span>{state}</span>
+                    <span className="tool-activity-state">{state}</span>
+                    {parameterSummary && (
+                      <span className="tool-activity-parameter" title={parameterSummary}>
+                        {parameterSummary}
+                      </span>
+                    )}
                   </summary>
                   {(input || output) && (
                     <div className="tool-activity-details">
@@ -266,6 +290,26 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
                     <table {...props}>{children}</table>
                   </div>
                 ),
+                pre: ({ children, node: _node, ...props }) => {
+                  const code = markdownNodeText(children);
+                  return (
+                    <div className="markdown-code-block">
+                      <button
+                        className="markdown-code-copy"
+                        type="button"
+                        title="Copy code"
+                        aria-label="Copy code"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(code).then(() => setCopiedCode(true));
+                        }}
+                      >
+                        {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <pre {...props}>{children}</pre>
+                    </div>
+                  );
+                },
                 h2: ({ children, node: _node, ...props }) => (
                   <h2 id={headingId(String(children))} {...props}>
                     {children}

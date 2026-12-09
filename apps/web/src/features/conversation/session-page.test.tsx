@@ -144,6 +144,58 @@ describe('TurnView response metadata', () => {
     expect(screen.getByText('1 call')).toBeTruthy();
   });
 
+  it('shows concise command and file-target previews on expanded tool rows', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'tool-shell',
+              type: 'tool',
+              toolName: 'Bash',
+              toolState: 'Completed',
+              input: { command: 'bun test --watch=false' },
+            },
+            {
+              id: 'tool-read',
+              type: 'tool',
+              toolName: 'Read',
+              toolState: 'Completed',
+              input: { filePath: 'apps/web/src/main.tsx' },
+            },
+          ] as never,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('bun test --watch=false')).toBeTruthy();
+    expect(screen.getByText('apps/web/src/main.tsx')).toBeTruthy();
+    expect(screen.getAllByText('Completed')).toHaveLength(2);
+  });
+
+  it('adds a copy action to fenced markdown code blocks', () => {
+    const { container } = render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '```bash\nbun run test\n```',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const codeBlock = container.querySelector('.markdown-code-block');
+    expect(codeBlock?.querySelector('pre code')?.textContent?.trimEnd()).toBe('bun run test');
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy();
+  });
+
   it('does not add a redundant Response label inside an assistant turn', () => {
     render(<TurnView turn={turn('completed')} />);
     expect(screen.queryByText('Response')).toBeNull();
@@ -173,6 +225,26 @@ describe('TurnView response metadata', () => {
     expect(document.getElementById('response-assistant-1-overview-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-threat-models-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-checklist-1')).toBeTruthy();
+  });
+
+  it('keeps the response contents outline hidden for short responses', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Overview\n\nIntro.\n\n## Details\n\nMore detail.',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.queryByRole('navigation', { name: 'Response contents' })).toBeNull();
   });
 
   it('renders GFM task-list checkboxes inline, enabled, and clickable through their label', () => {
