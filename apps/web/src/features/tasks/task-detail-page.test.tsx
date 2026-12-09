@@ -14,6 +14,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -33,7 +34,7 @@ describe('task detail workspace navigation', () => {
     };
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      vi.fn().mockImplementation((input: RequestInfo | URL, _init?: RequestInit) => {
         const url = String(input);
         if (url === `/api/tasks/${taskId}`)
           return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
@@ -93,7 +94,7 @@ describe('task detail workspace navigation', () => {
 
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      vi.fn().mockImplementation((input: RequestInfo | URL, _init?: RequestInit) => {
         const url = String(input);
         if (url === `/api/tasks/${currentTaskId}`)
           return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
@@ -145,17 +146,19 @@ describe('task detail workspace navigation', () => {
     );
     expect(screen.getByRole('link', { name: /Current task/ })).toBeTruthy();
     expect(screen.getByText('OPEN')).toBeTruthy();
-    const taskDetails = screen.getByText('Description & task details').closest('details');
-    expect(taskDetails?.open).toBe(false);
-    expect(taskDetails?.querySelector('summary')?.textContent?.trim()).toBe(
-      'Description & task details',
-    );
-    expect(taskDetails?.querySelector('summary')?.textContent).not.toContain('Current task');
-    expect(document.querySelector('header.task-sticky-header .task-context-meta')).toBeNull();
-    expect(taskDetails?.querySelector('.task-context-meta')).toBeTruthy();
-    expect(taskDetails?.querySelector('.task-context-content')).toBeTruthy();
-    expect(taskDetails?.textContent).toContain('Project ·');
-    expect(taskDetails?.textContent).toContain('Execution ·');
+    expect(screen.getByRole('heading', { name: 'Description' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Checklist' })).toBeTruthy();
+    expect(document.querySelector('.task-context-header .task-context-meta')).toBeNull();
+    expect(document.querySelector('.task-context-meta-grid')).toBeNull();
+    const taskDetailsToggle = screen.getByRole('button', { name: 'Show details' });
+    expect(taskDetailsToggle.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(taskDetailsToggle);
+    expect(taskDetailsToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('.task-context-meta-grid')).toBeTruthy();
+    expect(document.querySelector('.task-context-scroll')?.textContent).toContain('Project ·');
+    expect(document.querySelector('.task-context-scroll')?.textContent).toContain('Execution ·');
+    expect(document.querySelector('.task-workspace-grid')).toBeTruthy();
+    expect(document.querySelector('.agent-workspace-header')?.textContent).toContain('AI Agent');
     const actionRequiredLink = await screen.findByRole('link', {
       name: /Session waiting for permission/,
     });
@@ -403,7 +406,7 @@ describe('task detail workspace navigation', () => {
     );
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      vi.fn().mockImplementation((input: RequestInfo | URL, _init?: RequestInit) => {
         const url = String(input);
         if (url === `/api/tasks/${currentTaskId}`)
           return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
@@ -514,12 +517,24 @@ describe('task detail workspace navigation', () => {
     );
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url === `/api/tasks/${currentTaskId}`)
           return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
         if (url === `/api/tasks/${currentTaskId}/models`)
-          return Promise.resolve(new Response('[]', { status: 200 }));
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: 'claude-sonnet-4',
+                  providerId: 'anthropic',
+                  name: 'Claude Sonnet 4',
+                  enabled: true,
+                },
+              ]),
+              { status: 200 },
+            ),
+          );
         if (url === `/api/tasks/${currentTaskId}/session`)
           return Promise.resolve(
             new Response(
@@ -547,6 +562,10 @@ describe('task detail workspace navigation', () => {
           return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
         if (url === '/api/action-required')
           return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/sessions/${sessionId}/messages` && init?.method === 'POST')
+          return Promise.resolve(
+            new Response(JSON.stringify({ messageId: 'user-message-1' }), { status: 201 }),
+          );
         return Promise.resolve(new Response('[]', { status: 200 }));
       }),
     );
@@ -573,9 +592,134 @@ describe('task detail workspace navigation', () => {
     expect(workspace?.classList.contains('review-workspace')).toBe(true);
     expect(feed?.parentElement?.classList.contains('session-content')).toBe(true);
     expect(composer?.parentElement).toBe(feed?.parentElement);
-    expect(screen.getByText('opencode')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Model for follow-up: Provider default' }),
+    ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
+    expect(screen.getByText('Thinking · Running tools')).toBeTruthy();
+    const modelTrigger = screen.getByRole('button', {
+      name: 'Model for follow-up: Provider default',
+    });
+    expect(modelTrigger.getAttribute('aria-haspopup')).toBe('listbox');
+    fireEvent.click(modelTrigger);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search follow-up models' }), {
+      target: { value: 'Claude' },
+    });
+    fireEvent.click(await screen.findByRole('option', { name: 'Claude Sonnet 4 · anthropic' }));
+    expect(modelTrigger.textContent).toContain('Claude Sonnet 4 · anthropic');
+    const quickPrompt = screen.getByRole('button', { name: 'Break into checklist' });
+    fireEvent.click(quickPrompt);
+    expect((textarea as HTMLTextAreaElement).value).toBe('Break into checklist');
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await vi.waitFor(() => {
+      const sendRequest = (
+        vi.mocked(fetch).mock.calls as unknown as Array<[RequestInfo | URL, RequestInit?]>
+      ).find(
+        ([url, init]) =>
+          String(url) === `/api/sessions/${sessionId}/messages` && init?.method === 'POST',
+      );
+      expect(sendRequest).toBeDefined();
+      expect(JSON.parse(String(sendRequest?.[1]?.body))).toEqual({
+        text: 'Break into checklist',
+        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4' },
+      });
+    });
     expect(composer?.querySelector('.embedded-session-message-label')).toBeNull();
+  });
+
+  it('persists explicit description and checklist edits and supports collapsing the agent pane', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const task = {
+      id: taskId,
+      projectId,
+      title: 'Task workspace test',
+      description: 'Original description',
+      checklist: [],
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    let currentTask = task;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `/api/tasks/${taskId}` && init?.method === 'PATCH') {
+        currentTask = { ...currentTask, ...JSON.parse(String(init.body)) };
+        return Promise.resolve(new Response(JSON.stringify(currentTask), { status: 200 }));
+      }
+      if (url === `/api/tasks/${taskId}`)
+        return Promise.resolve(new Response(JSON.stringify(currentTask), { status: 200 }));
+      if (url === `/api/tasks/${taskId}/models`)
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === `/api/projects/${projectId}/tasks`)
+        return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
+      if (url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText('Original description');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Task description in Markdown' }), {
+      target: { value: 'Updated description from user' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
+    await screen.findByText('Updated description from user');
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'New checklist item' }), {
+      target: { value: 'Add regression coverage' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+    await screen.findByText('Add regression coverage');
+    expect(currentTask.checklist).toHaveLength(1);
+    expect(currentTask.checklist[0]).toMatchObject({
+      text: 'Add regression coverage',
+      completed: false,
+    });
+
+    const workspaceGrid = container.querySelector('.task-workspace-grid');
+    expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Task pane' }));
+    expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(true);
+    expect(container.querySelector('.task-context-panel')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Expand Task pane' })).toBeTruthy();
+    expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Task pane' }));
+    expect(workspaceGrid?.classList.contains('task-pane-collapsed')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Collapse Task pane' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse AI Agent workspace' }));
+    expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
+      true,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand AI workspace' }));
+    expect(container.querySelector('.agent-workspace')?.classList.contains('is-collapsed')).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'AI Agent' }));
+    expect(container.querySelector('.agent-workspace')?.classList.contains('mobile-active')).toBe(
+      true,
+    );
+
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url) === `/api/tasks/${taskId}` &&
+          (init as RequestInit | undefined)?.method === 'PATCH',
+      ),
+    ).toBe(true);
   });
 });

@@ -69,25 +69,31 @@ function toProviderEvent(event: StreamEvent) {
   };
 }
 
-function conversationScrollContainer(feed: HTMLDivElement, embedded: boolean): HTMLElement {
-  if (embedded) {
-    return feed.closest<HTMLElement>('.task-session-scroll') ?? feed;
-  }
-  return feed;
+export function scrollConversationToBottom(feed: HTMLDivElement, _embedded: boolean): void {
+  // The feed itself owns overflow in both standalone Session and the split Task Detail
+  // workspace. Scrolling the legacy .task-session-scroll wrapper does nothing because
+  // that wrapper is now a clipped flex layout rather than the scroll viewport.
+  feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
 }
 
-export function scrollConversationToBottom(feed: HTMLDivElement, embedded: boolean): void {
-  const container = conversationScrollContainer(feed, embedded);
-  container.scrollTo({ top: container.scrollHeight, behavior: 'auto' });
-}
-
-export function TurnView({ turn }: { turn: ConversationTurn }) {
+export function TurnView({
+  turn,
+  onApplyDescription,
+  onApplyChecklist,
+}: {
+  turn: ConversationTurn;
+  onApplyDescription?: (response: string) => void;
+  onApplyChecklist?: (items: string[]) => void;
+}) {
   const textParts = turn.parts.filter(
     (part) => part.type === 'text' && typeof part.content === 'string' && part.content.length > 0,
   );
   // Keep the provider's original whitespace/indentation: trimming each part can destroy
   // indentation that Markdown uses to express nested lists and continuation blocks.
   const response = textParts.map((part) => part.content ?? '').join('\n\n');
+  const proposedChecklist = [...response.matchAll(/^\s*[-*+]\s+\[[ xX]\]\s+(.+)$/gm)]
+    .map((match) => match[1]?.trim() ?? '')
+    .filter(Boolean);
   const headings = [...response.matchAll(/^##\s+(.+)$/gm)]
     .map((match) => match[1]?.trim() ?? '')
     .filter(Boolean);
@@ -347,6 +353,20 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
               <span className="response-duration">{tokensPerSecond} tok/s</span>
             )}
           </div>
+          {(onApplyDescription || (onApplyChecklist && proposedChecklist.length > 0)) && (
+            <div className="agent-output-actions" role="toolbar" aria-label="Apply agent output">
+              {onApplyDescription && (
+                <button type="button" onClick={() => onApplyDescription(response)}>
+                  Apply to Description
+                </button>
+              )}
+              {onApplyChecklist && proposedChecklist.length > 0 && (
+                <button type="button" onClick={() => onApplyChecklist(proposedChecklist)}>
+                  + Add {proposedChecklist.length} to Checklist
+                </button>
+              )}
+            </div>
+          )}
         </footer>
       )}
     </article>
@@ -701,6 +721,13 @@ export function SessionPage({
   onFirstResponse,
   allowMessage = false,
   onSessionMetadata,
+  onAgentStateChange,
+  onApplyAgentDescription,
+  onApplyAgentChecklist,
+  showStopControl = true,
+  quickPrompts = [],
+  modelSelector,
+  messageModel,
 }: {
   sessionId: string;
   embedded?: boolean;
@@ -710,12 +737,20 @@ export function SessionPage({
   onFirstResponse?: () => void;
   allowMessage?: boolean;
   onSessionMetadata?: (provider: string, model?: string) => void;
+  onAgentStateChange?: (state: { executionStatus: string; pendingApprovals: number }) => void;
+  onApplyAgentDescription?: (response: string) => void;
+  onApplyAgentChecklist?: (items: string[]) => void;
+  showStopControl?: boolean;
+  quickPrompts?: string[];
+  modelSelector?: ReactNode;
+  messageModel?: { providerId: string; modelId: string; variant?: string } | undefined;
 }) {
   const queryClient = useQueryClient();
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [messageDraft, setMessageDraft] = useState('');
   const conversationFeedRef = useRef<HTMLDivElement>(null);
+  const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
   const context = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => apiClient.getSessionContext(sessionId),
@@ -730,9 +765,10 @@ export function SessionPage({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
   });
   const send = useMutation({
-    mutationFn: () => apiClient.sendMessage(sessionId, messageDraft.trim()),
+    mutationFn: () => apiClient.sendMessage(sessionId, messageDraft.trim(), messageModel),
     onSuccess: async () => {
       setMessageDraft('');
+      if (messageTextareaRef.current) messageTextareaRef.current.style.height = 'auto';
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
         queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
@@ -820,6 +856,16 @@ export function SessionPage({
     const model = [...turns].reverse().find((turn) => turn.model)?.model;
     onSessionMetadata?.(context.data.session.provider, model);
   }, [context.data, onSessionMetadata, turns]);
+  const latestCompletedAssistantId = [...turns]
+    .reverse()
+    .find((turn) => turn.role === 'assistant' && turn.status === 'completed')?.id;
+  useEffect(() => {
+    if (!context.data) return;
+    onAgentStateChange?.({
+      executionStatus: context.data.execution.status,
+      pendingApprovals: approvals.data?.length ?? 0,
+    });
+  }, [approvals.data, context.data, onAgentStateChange]);
   const permissionApprovals =
     approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
   const decisionApprovals =
@@ -863,7 +909,7 @@ export function SessionPage({
     if (turns.length === 0 || !prompt.trim()) return;
     const feed = conversationFeedRef.current;
     if (!feed) return;
-    const scrollContainer = conversationScrollContainer(feed, embedded);
+    const scrollContainer = feed;
     const normalizedPrompt = prompt.trim().replace(/\s+/g, ' ');
     const matchingTurn = turns.reduce<ConversationTurn | undefined>(
       (lastMatch, turn) =>
@@ -886,16 +932,33 @@ export function SessionPage({
       const top = message.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
       scrollContainer.scrollTo({ top: scrollContainer.scrollTop + top, behavior: 'auto' });
     }
-  }, [awaitingAgentResponse, awaitingSince, embedded, expectedPrompt, turns]);
+  }, [awaitingAgentResponse, awaitingSince, expectedPrompt, turns]);
 
   useEffect(() => {
     const feed = conversationFeedRef.current;
     if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
-    const frame = requestAnimationFrame(() => {
-      scrollConversationToBottom(feed, embedded);
+    // Wait until the conversation DOM has committed, then scroll after layout. The
+    // second frame covers markdown/tool blocks whose dimensions settle one frame later.
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => scrollConversationToBottom(feed, embedded));
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
   }, [approvals.data, awaitingAgentResponse, embedded, turns]);
+
+  useEffect(() => {
+    const feed = conversationFeedRef.current;
+    if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
+    // Keep the viewport pinned while streamed text/tool output changes its height.
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => scrollConversationToBottom(feed, embedded));
+    observer.observe(feed);
+    for (const child of Array.from(feed.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [approvals.data?.length, awaitingAgentResponse, embedded, turns.length]);
 
   if (context.isPending)
     return (
@@ -951,7 +1014,7 @@ export function SessionPage({
               )}
               <h1>{context.data.session.title}</h1>
             </div>
-            {isRunning && (
+            {showStopControl && isRunning && (
               <button
                 className="button button-quiet"
                 type="button"
@@ -975,7 +1038,16 @@ export function SessionPage({
               ),
           ) && <div className="state-panel">Waiting for the agent to respond…</div>}
           {turns.map((turn) => (
-            <TurnView key={turn.id} turn={turn} />
+            <TurnView
+              key={turn.id}
+              turn={turn}
+              {...(turn.id === latestCompletedAssistantId && onApplyAgentDescription
+                ? { onApplyDescription: onApplyAgentDescription }
+                : {})}
+              {...(turn.id === latestCompletedAssistantId && onApplyAgentChecklist
+                ? { onApplyChecklist: onApplyAgentChecklist }
+                : {})}
+            />
           ))}
           {awaitingAgentResponse && (
             <div
@@ -1050,12 +1122,31 @@ export function SessionPage({
               if (messageDraft.trim() && !send.isPending) send.mutate();
             }}
           >
+            {quickPrompts.length > 0 && (
+              <div className="agent-quick-prompts" role="toolbar" aria-label="Suggested prompts">
+                {quickPrompts.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => setMessageDraft(prompt)}
+                    disabled={!isRunning || send.isPending}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               id={`session-message-${sessionId}`}
+              ref={messageTextareaRef}
               aria-label="Message the agent"
               rows={1}
               value={messageDraft}
-              onChange={(event) => setMessageDraft(event.target.value)}
+              onChange={(event) => {
+                setMessageDraft(event.target.value);
+                event.currentTarget.style.height = 'auto';
+                event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 112)}px`;
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
@@ -1066,10 +1157,12 @@ export function SessionPage({
               disabled={send.isPending || !isRunning}
             />
             <div className="embedded-session-composer-actions task-composer-toolbar">
-              <span className="task-composer-context" title={`Current model · ${currentModel}`}>
-                {currentModel}
-              </span>
-              {isRunning && (
+              {modelSelector ?? (
+                <span className="task-composer-context" title={`Current model · ${currentModel}`}>
+                  {currentModel}
+                </span>
+              )}
+              {showStopControl && isRunning && (
                 <button
                   className="button button-quiet button-compact"
                   type="button"

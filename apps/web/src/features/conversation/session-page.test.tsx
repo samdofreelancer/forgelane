@@ -7,14 +7,14 @@ import { ApprovalCard, scrollConversationToBottom, TurnView } from './session-pa
 afterEach(() => cleanup());
 
 describe('conversation auto-scroll', () => {
-  it('scrolls the Task Detail container, not the visible-overflow feed, when embedded', () => {
+  it('scrolls the actual conversation feed in the embedded Task Detail workspace', () => {
     const taskScroll = document.createElement('div');
     taskScroll.className = 'task-session-scroll';
     const feed = document.createElement('div');
     feed.className = 'conversation-feed';
     taskScroll.append(feed);
     document.body.append(taskScroll);
-    Object.defineProperty(taskScroll, 'scrollHeight', { configurable: true, value: 920 });
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 920 });
     const outerScroll = vi.fn();
     const innerScroll = vi.fn();
     taskScroll.scrollTo = outerScroll;
@@ -22,8 +22,8 @@ describe('conversation auto-scroll', () => {
 
     scrollConversationToBottom(feed, true);
 
-    expect(outerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
-    expect(innerScroll).not.toHaveBeenCalled();
+    expect(innerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
+    expect(outerScroll).not.toHaveBeenCalled();
     taskScroll.remove();
   });
 
@@ -66,6 +66,36 @@ describe('TurnView response metadata', () => {
     expect(screen.getByRole('button', { name: 'Copy response' })).toBeTruthy();
     expect(screen.getByText('Total time · 12s')).toBeTruthy();
     expect(screen.getByText('provider · model-x')).toBeTruthy();
+  });
+
+  it('offers explicit apply actions for completed agent proposals', () => {
+    const applyDescription = vi.fn();
+    const applyChecklist = vi.fn();
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+              rawEvents: [],
+            },
+          ],
+        }}
+        onApplyDescription={applyDescription}
+        onApplyChecklist={applyChecklist}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Description' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add 2 to Checklist' }));
+
+    expect(applyDescription).toHaveBeenCalledWith(
+      '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+    );
+    expect(applyChecklist).toHaveBeenCalledWith(['Add API validation', 'Cover it with tests']);
   });
 
   it('shows average output tokens per second only when provider usage is available', () => {
