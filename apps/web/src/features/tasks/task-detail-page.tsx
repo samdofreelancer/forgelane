@@ -45,7 +45,11 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const [descriptionEditing, setDescriptionEditing] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState('');
   const [checklistDraft, setChecklistDraft] = useState('');
-  const [agentState, setAgentState] = useState({ executionStatus: 'idle', pendingApprovals: 0 });
+  const [agentState, setAgentState] = useState({
+    executionStatus: 'idle',
+    pendingApprovals: 0,
+    activeSubagents: 0,
+  });
   const task = useQuery({ queryKey: ['task', taskId], queryFn: () => apiClient.getTask(taskId) });
   useEffect(() => {
     setDescriptionDraft(task.data?.description ?? '');
@@ -285,10 +289,11 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     [task.data?.checklist, updateTask.mutate],
   );
   const updateAgentState = useCallback(
-    (state: { executionStatus: string; pendingApprovals: number }) => {
+    (state: { executionStatus: string; pendingApprovals: number; activeSubagents: number }) => {
       setAgentState((current) =>
         current.executionStatus === state.executionStatus &&
-        current.pendingApprovals === state.pendingApprovals
+        current.pendingApprovals === state.pendingApprovals &&
+        current.activeSubagents === state.activeSubagents
           ? current
           : state,
       );
@@ -309,12 +314,15 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     );
   const isAgentRunning =
     ['starting', 'running'].includes(agentState.executionStatus) ||
+    agentState.activeSubagents > 0 ||
     start.isPending ||
     requestChanges.isPending ||
     awaitingAgentResponse;
   const isAgentError = ['failed', 'error', 'interrupted'].includes(agentState.executionStatus);
   const agentStatusLabel =
-    agentState.pendingApprovals > 0
+    agentState.activeSubagents > 0
+      ? `${agentState.activeSubagents} ${agentState.activeSubagents === 1 ? 'subagent' : 'subagents'} running`
+      : agentState.pendingApprovals > 0
       ? 'Waiting for approval'
       : isAgentRunning
         ? 'Thinking · Running tools'
@@ -893,7 +901,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         className="button button-quiet button-compact"
                         type="button"
                         aria-label="Approve"
-                        disabled={approve.isPending || requestChanges.isPending}
+                        disabled={
+                          approve.isPending || requestChanges.isPending || agentState.activeSubagents > 0
+                        }
                         onClick={() => approve.mutate()}
                       >
                         {approve.isPending ? 'Approving…' : 'Approve & mark Done'}
@@ -902,7 +912,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         className="button button-primary button-compact"
                         type="submit"
                         disabled={
-                          !reviewFeedback.trim() || approve.isPending || requestChanges.isPending
+                          !reviewFeedback.trim() ||
+                          approve.isPending ||
+                          requestChanges.isPending ||
+                          agentState.activeSubagents > 0
                         }
                       >
                         {requestChanges.isPending ? 'Starting agent…' : 'Request changes'}

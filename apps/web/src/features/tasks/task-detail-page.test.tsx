@@ -445,7 +445,7 @@ describe('task detail workspace navigation', () => {
             new Response(
               JSON.stringify({
                 session: { id: sessionId, title: 'Task session' },
-                execution: { status: 'running' },
+                execution: { status: 'completed' },
               }),
               { status: 200 },
             ),
@@ -455,7 +455,7 @@ describe('task detail workspace navigation', () => {
             new Response(
               JSON.stringify({
                 session: { id: sessionId, title: 'Task session', provider: 'opencode' },
-                execution: { id: task.currentExecutionId, status: 'running' },
+                execution: { id: task.currentExecutionId, status: 'completed' },
                 task,
               }),
               { status: 200 },
@@ -499,6 +499,74 @@ describe('task detail workspace navigation', () => {
         }),
       } as MessageEvent);
     });
+
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 2,
+          eventType: 'session.tool.called',
+          createdAt: '2026-12-05T00:00:02.000Z',
+          payload: {
+            data: {
+              assistantMessageID: 'assistant-1',
+              id: 'subagent-call-1',
+              name: 'task',
+              input: { subagent_type: 'explore' },
+            },
+          },
+        }),
+      } as MessageEvent);
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 3,
+          eventType: 'session.execution.succeeded',
+          createdAt: '2026-12-05T00:00:03.000Z',
+          payload: { data: {} },
+        }),
+      } as MessageEvent);
+    });
+
+    await vi.waitFor(() =>
+      expect(document.querySelector('.running-subagent-indicator')?.textContent).toBe(
+        '1 subagent running',
+      ),
+    );
+    expect(document.querySelector('.agent-state-label')?.textContent).toContain(
+      '1 subagent running',
+    );
+    expect(screen.getByText('Working')).toBeTruthy();
+    expect(screen.getByText(/Latest · task · Running/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Request changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 4,
+          eventType: 'session.tool.success',
+          createdAt: '2026-12-05T00:00:04.000Z',
+          payload: {
+            data: {
+              assistantMessageID: 'assistant-1',
+              id: 'subagent-call-1',
+              name: 'task',
+              content: 'Subagent finished.',
+            },
+          },
+        }),
+      } as MessageEvent);
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector('.running-subagent-indicator')).toBeNull(),
+    );
+    expect(screen.getByText('Completed · Ready for review')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
 
     expect(
       await screen.findByRole('button', {

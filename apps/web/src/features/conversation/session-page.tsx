@@ -46,6 +46,25 @@ function toolParameterSummary(input: unknown): string | undefined {
   return undefined;
 }
 
+function isSubagentTool(toolName: string | undefined): boolean {
+  const normalized = toolName?.trim().toLowerCase() ?? '';
+  return normalized === 'task' || normalized.includes('subagent') || normalized.includes('delegate');
+}
+
+function runningSubagentCount(turns: ConversationTurn[]): number {
+  return turns.reduce(
+    (count, turn) =>
+      count +
+      turn.parts.filter(
+        (part) =>
+          part.type === 'tool' &&
+          isSubagentTool(part.toolName) &&
+          ['running', 'in_progress', 'working'].includes((part.toolState ?? '').toLowerCase()),
+      ).length,
+    0,
+  );
+}
+
 function markdownNodeText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (Array.isArray(node)) return node.map(markdownNodeText).join('');
@@ -737,7 +756,11 @@ export function SessionPage({
   onFirstResponse?: () => void;
   allowMessage?: boolean;
   onSessionMetadata?: (provider: string, model?: string) => void;
-  onAgentStateChange?: (state: { executionStatus: string; pendingApprovals: number }) => void;
+  onAgentStateChange?: (state: {
+    executionStatus: string;
+    pendingApprovals: number;
+    activeSubagents: number;
+  }) => void;
   onApplyAgentDescription?: (response: string) => void;
   onApplyAgentChecklist?: (items: string[]) => void;
   showStopControl?: boolean;
@@ -851,6 +874,7 @@ export function SessionPage({
   }, [queryClient, sessionId, taskId]);
 
   const turns = useMemo(() => groupProviderEvents(events.map(toProviderEvent)), [events]);
+  const activeSubagentCount = runningSubagentCount(turns);
   useEffect(() => {
     if (!context.data) return;
     const model = [...turns].reverse().find((turn) => turn.model)?.model;
@@ -862,10 +886,11 @@ export function SessionPage({
   useEffect(() => {
     if (!context.data) return;
     onAgentStateChange?.({
-      executionStatus: context.data.execution.status,
+      executionStatus: activeSubagentCount > 0 ? 'running' : context.data.execution.status,
       pendingApprovals: approvals.data?.length ?? 0,
+      activeSubagents: activeSubagentCount,
     });
-  }, [approvals.data, context.data, onAgentStateChange]);
+  }, [activeSubagentCount, approvals.data, context.data, onAgentStateChange]);
   const permissionApprovals =
     approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
   const decisionApprovals =
@@ -975,7 +1000,9 @@ export function SessionPage({
       </main>
     );
   const isRunning =
-    context.data.execution.status === 'running' || context.data.execution.status === 'starting';
+    context.data.execution.status === 'running' ||
+    context.data.execution.status === 'starting' ||
+    activeSubagentCount > 0;
   const currentModel =
     [...turns].reverse().find((turn) => turn.model)?.model ?? context.data.session.provider;
   return (
@@ -1044,7 +1071,19 @@ export function SessionPage({
           {turns.map((turn) => (
             <TurnView
               key={turn.id}
-              turn={turn}
+              turn={
+                activeSubagentCount > 0 &&
+                turn.parts.some(
+                  (part) =>
+                    part.type === 'tool' &&
+                    isSubagentTool(part.toolName) &&
+                    ['running', 'in_progress', 'working'].includes(
+                      (part.toolState ?? '').toLowerCase(),
+                    ),
+                )
+                  ? { ...turn, status: 'streaming' }
+                  : turn
+              }
               {...(turn.id === latestCompletedAssistantId && onApplyAgentDescription
                 ? { onApplyDescription: onApplyAgentDescription }
                 : {})}
@@ -1118,6 +1157,12 @@ export function SessionPage({
             <p className="error-text">Approval failed: {resolve.error.message}</p>
           )}
         </div>
+        {embedded && activeSubagentCount > 0 && (
+          <div className="running-subagent-indicator" role="status" aria-live="polite">
+            <span className="running-subagent-indicator-dot" aria-hidden="true" />
+            {activeSubagentCount} {activeSubagentCount === 1 ? 'subagent' : 'subagents'} running
+          </div>
+        )}
         {embedded && allowMessage && (
           <form
             className="embedded-session-composer task-composer task-action-bar"
