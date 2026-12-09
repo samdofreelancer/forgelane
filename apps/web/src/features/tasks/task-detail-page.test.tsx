@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { TaskDetailPage } from './task-detail-page';
@@ -134,6 +134,10 @@ describe('task detail workspace navigation', () => {
 
     const boardLink = await screen.findByRole('link', { name: 'Project board' });
     expect(boardLink.getAttribute('href')).toBe(`/projects/${projectId}/board`);
+    expect(document.querySelector('.task-sidebar-workspace-name')?.textContent).toBe('Workspace');
+    expect(screen.getByRole('heading', { level: 1, name: 'Current task' }).className).toContain(
+      'task-title-heading',
+    );
     const recentLink = await screen.findByRole('link', { name: /Recent review task/ });
     expect(recentLink.getAttribute('href')).toBe(`/tasks/${recentTaskId}`);
     expect(screen.getByRole('link', { name: /Current task/ }).getAttribute('aria-current')).toBe(
@@ -225,6 +229,9 @@ describe('task detail workspace navigation', () => {
       );
 
       if (shouldShowReview) {
+        const conversation = await screen.findByRole('region', { name: 'Conversation' });
+        expect(conversation.classList.contains('task-conversation-region')).toBe(true);
+        expect(conversation.classList.contains('task-conversation-workspace')).toBe(true);
         const reviewBar = await screen.findByRole('region', { name: 'Human review' });
         expect(reviewBar.classList.contains('task-action-bar')).toBe(true);
         expect(reviewBar.classList.contains('task-review-panel')).toBe(true);
@@ -232,15 +239,19 @@ describe('task detail workspace navigation', () => {
         const requestChangesButton = screen.getByRole('button', { name: 'Request changes' });
         expect(approveButton.className).toContain('button-compact');
         expect(requestChangesButton.className).toContain('button-compact');
+        expect(approveButton.className).toContain('button-quiet');
+        expect(requestChangesButton.className).toContain('button-primary');
         expect(approveButton.parentElement).toBe(requestChangesButton.parentElement);
         expect(approveButton.parentElement?.classList.contains('review-composer-actions')).toBe(
           true,
         );
         expect(screen.queryByText('HUMAN REVIEW')).toBeNull();
         expect(screen.queryByText('Continue the conversation or approve the result')).toBeNull();
-        expect(
-          screen.getByPlaceholderText('Ask for a change, clarification, or another improvement…'),
-        ).toBeTruthy();
+        const feedbackInput = screen.getByPlaceholderText(
+          'Ask for a change, clarification, or another improvement…',
+        );
+        expect(feedbackInput.classList.contains('task-review-feedback')).toBe(true);
+        expect(feedbackInput.getAttribute('aria-label')).toBe('Review feedback');
         expect(screen.queryByText('Feedback required')).toBeNull();
         const modelTrigger = screen.getByRole('button', { name: /Provider default/ });
         expect(modelTrigger.closest('.review-composer-footer')).toBe(
@@ -248,6 +259,8 @@ describe('task detail workspace navigation', () => {
         );
       } else {
         await screen.findByText('Waiting for the agent session to start…');
+        const conversation = screen.getByRole('region', { name: 'Conversation' });
+        expect(conversation.classList.contains('task-conversation-region')).toBe(true);
         expect(screen.queryByRole('region', { name: 'Human review' })).toBeNull();
         expect(screen.queryByText('HUMAN REVIEW')).toBeNull();
       }
@@ -324,6 +337,23 @@ describe('task detail workspace navigation', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 4 · anthropic' }));
     expect(modelTrigger.getAttribute('aria-expanded')).toBe('false');
     expect(modelTrigger.textContent).toContain('Claude Sonnet 4 · anthropic');
+    expect(
+      screen.getByRole('button', {
+        name: 'Model for follow-up: Claude Sonnet 4 · anthropic',
+      }),
+    ).toBe(modelTrigger);
+
+    fireEvent.click(modelTrigger);
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.pointerDown(document.body);
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(modelTrigger);
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(modelTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(modelTrigger);
+
     fireEvent.change(feedback, { target: { value: 'Add an integration test' } });
     fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
 
@@ -340,6 +370,128 @@ describe('task detail workspace navigation', () => {
         model: { providerId: 'anthropic', modelId: 'claude-sonnet-4' },
       });
     });
+  });
+
+  it('shows the active session model until a follow-up model is explicitly selected', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const currentTaskId = '22222222-2222-4222-8222-222222222222';
+    const sessionId = '55555555-5555-4555-8555-555555555555';
+    const task = {
+      id: currentTaskId,
+      projectId,
+      title: 'Task under review',
+      description: null,
+      status: 'review',
+      currentExecutionId: '44444444-4444-4444-8444-444444444444',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    const eventSources: Array<{
+      onmessage: ((event: MessageEvent) => void) | null;
+      close: () => void;
+    }> = [];
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn().mockImplementation(() => {
+        const source = { onmessage: null, close: vi.fn() } as {
+          onmessage: ((event: MessageEvent) => void) | null;
+          close: () => void;
+        };
+        eventSources.push(source);
+        return source;
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === `/api/tasks/${currentTaskId}`)
+          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+        if (url === `/api/tasks/${currentTaskId}/models`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: 'claude-sonnet-4',
+                  providerId: 'anthropic',
+                  name: 'Claude Sonnet 4',
+                  enabled: true,
+                },
+              ]),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/tasks/${currentTaskId}/session`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: { id: sessionId, title: 'Task session' },
+                execution: { status: 'running' },
+              }),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/sessions/${sessionId}`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: { id: sessionId, title: 'Task session', provider: 'opencode' },
+                execution: { id: task.currentExecutionId, status: 'running' },
+                task,
+              }),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/sessions/${sessionId}/approvals`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/projects/${projectId}/tasks`)
+          return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+        if (url === '/api/action-required')
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={currentTaskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    const modelTrigger = await screen.findByRole('button', {
+      name: 'Model for follow-up: Provider default',
+    });
+    await vi.waitFor(() => expect(eventSources.length).toBeGreaterThan(0));
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 1,
+          eventType: 'session.step.started',
+          createdAt: '2026-12-05T00:00:01.000Z',
+          payload: {
+            data: {
+              assistantMessageID: 'assistant-1',
+              model: { providerID: 'anthropic', modelID: 'claude-sonnet-4' },
+            },
+          },
+        }),
+      } as MessageEvent);
+    });
+
+    expect(
+      await screen.findByRole('button', {
+        name: 'Model for follow-up: Claude Sonnet 4 · anthropic',
+      }),
+    ).toBe(modelTrigger);
+    fireEvent.click(modelTrigger);
+    expect(
+      screen
+        .getByRole('option', { name: 'Claude Sonnet 4 · anthropic' })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
   });
 
   it('uses the same compact bottom composer toolbar while an execution is running', async () => {

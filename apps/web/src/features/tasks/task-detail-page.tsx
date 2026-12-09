@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '../../lib/api-client';
 import { SessionPage } from '../conversation/session-page';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [selectedModel, setSelectedModel] = useState('');
+  // null inherits the model used by the latest session; an empty string explicitly selects Provider default.
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [modelSearch, setModelSearch] = useState('');
   const [followUpModelOpen, setFollowUpModelOpen] = useState(false);
   const [followUpModelPosition, setFollowUpModelPosition] = useState({
@@ -16,6 +17,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     width: 240,
   });
   const followUpModelTriggerRef = useRef<HTMLButtonElement>(null);
+  const followUpModelMenuRef = useRef<HTMLDivElement>(null);
   const [reviewFeedback, setReviewFeedback] = useState('');
   const [awaitingAgentResponse, setAwaitingAgentResponse] = useState(false);
   const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
@@ -47,6 +49,57 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       (task.data?.status === 'in_progress' || task.data?.status === 'review') &&
       Boolean(task.data.currentExecutionId),
   });
+  const activeModelIdentity = sessionMetadata?.model?.split(' · ');
+  const activeModelValue =
+    activeModelIdentity && activeModelIdentity.length > 1
+      ? `${activeModelIdentity[0]}/${activeModelIdentity.slice(1).join(' · ')}`
+      : '';
+  const effectiveSelectedModel = selectedModel ?? activeModelValue;
+  const effectiveSelectedModelOption = models.data?.find(
+    (model) => `${model.providerId}/${model.id}` === effectiveSelectedModel,
+  );
+  const effectiveSelectedModelLabel = effectiveSelectedModelOption
+    ? `${effectiveSelectedModelOption.name} · ${effectiveSelectedModelOption.providerId}`
+    : selectedModel === null && sessionMetadata?.model
+      ? sessionMetadata.model
+      : effectiveSelectedModel
+        ? effectiveSelectedModel.replace('/', ' · ')
+        : 'Provider default';
+  const effectiveSelectedModelPayload = effectiveSelectedModel
+    ? (() => {
+        const [providerId, ...modelIdParts] = effectiveSelectedModel.split('/');
+        const modelId = modelIdParts.join('/');
+        return providerId && modelId ? { providerId, modelId } : undefined;
+      })()
+    : undefined;
+  useEffect(() => {
+    if (!followUpModelOpen) return;
+    const dismissOnOutsidePointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (
+        followUpModelTriggerRef.current?.contains(target) ||
+        followUpModelMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setFollowUpModelOpen(false);
+      setModelSearch('');
+    };
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setFollowUpModelOpen(false);
+      setModelSearch('');
+      followUpModelTriggerRef.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismissOnOutsidePointer);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOnOutsidePointer);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [followUpModelOpen]);
   const start = useMutation({
     onMutate: () => {
       setAwaitingAgentResponse(true);
@@ -54,11 +107,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       setPendingPrompt(task.data?.description?.trim() || task.data?.title || '');
     },
     mutationFn: () => {
-      const model = models.data?.find((item) => `${item.providerId}/${item.id}` === selectedModel);
-      return apiClient.startExecution(
-        taskId,
-        model ? { providerId: model.providerId, modelId: model.id } : undefined,
-      );
+      return apiClient.startExecution(taskId, effectiveSelectedModelPayload);
     },
     onSuccess: async (result) => {
       await queryClient.invalidateQueries({ queryKey: ['task', taskId] });
@@ -92,12 +141,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       setPendingPrompt(reviewFeedback);
     },
     mutationFn: () => {
-      const model = models.data?.find((item) => `${item.providerId}/${item.id}` === selectedModel);
-      return apiClient.requestChanges(
-        taskId,
-        reviewFeedback,
-        model ? { providerId: model.providerId, modelId: model.id } : undefined,
-      );
+      return apiClient.requestChanges(taskId, reviewFeedback, effectiveSelectedModelPayload);
     },
     onSuccess: async () => {
       setReviewFeedback('');
@@ -143,7 +187,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             <span className={`task-status-pill status-${task.data.status}`}>
               {task.data.status.replace('_', ' ').toUpperCase()}
             </span>
-            <h1>{task.data.title}</h1>
+            <h1 className="task-title-heading">{task.data.title}</h1>
           </div>
         </header>
         <details className="task-context">
@@ -151,7 +195,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             <span>Description & task details</span>
           </summary>
           <div className="task-context-content">
-            <p className="muted">{task.data.description ?? 'No description provided.'}</p>
+            <p className="muted task-description-prose">
+              {task.data.description ?? 'No description provided.'}
+            </p>
             <section className="task-context-meta" aria-label="Task execution metadata">
               <span>Project · {project.data?.name ?? task.data.projectId.slice(0, 8)}</span>
               {project.data?.workspaceId && <span>Workspace · {project.data.workspaceId}</span>}
@@ -182,6 +228,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   <button
                     type="button"
                     className="model-combobox-trigger"
+                    ref={followUpModelTriggerRef}
                     aria-expanded={followUpModelOpen}
                     aria-haspopup="listbox"
                     disabled={models.isPending || models.isError}
@@ -191,23 +238,14 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                     }}
                   >
                     <span>
-                      {selectedModel
-                        ? (() => {
-                            const selected = models.data?.find(
-                              (model) => `${model.providerId}/${model.id}` === selectedModel,
-                            );
-                            return selected
-                              ? `${selected.name} · ${selected.providerId}`
-                              : selectedModel;
-                          })()
-                        : models.isPending
-                          ? 'Loading models…'
-                          : 'Provider default'}
+                      {selectedModel === null && models.isPending
+                        ? 'Loading models…'
+                        : effectiveSelectedModelLabel}
                     </span>
                     <span aria-hidden="true">▾</span>
                   </button>
                   {followUpModelOpen && (
-                    <div className="model-combobox-menu">
+                    <div className="model-combobox-menu" ref={followUpModelMenuRef}>
                       <input
                         aria-label="Search models"
                         value={modelSearch}
@@ -222,7 +260,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         <button
                           type="button"
                           role="option"
-                          aria-selected={!selectedModel}
+                          aria-selected={!effectiveSelectedModel}
                           onClick={() => {
                             setSelectedModel('');
                             setFollowUpModelOpen(false);
@@ -245,7 +283,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                               <button
                                 type="button"
                                 role="option"
-                                aria-selected={selectedModel === value}
+                                aria-selected={effectiveSelectedModel === value}
                                 key={value}
                                 onClick={() => {
                                   setSelectedModel(value);
@@ -293,7 +331,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             </section>
           )}
           {task.data.status === 'in_progress' && (
-            <section className="session-workspace review-workspace task-conversation-workspace">
+            <section
+              className="session-workspace review-workspace task-conversation-workspace task-conversation-region"
+              aria-label="Conversation"
+            >
               {task.data.currentExecutionId && activeSession.data?.session ? (
                 <SessionPage
                   sessionId={activeSession.data.session.id}
@@ -316,7 +357,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             </section>
           )}
           {task.data.status === 'review' && (
-            <section className="session-workspace review-workspace task-conversation-workspace">
+            <section
+              className="session-workspace review-workspace task-conversation-workspace task-conversation-region"
+              aria-label="Conversation"
+            >
               {task.data.currentExecutionId ? (
                 activeSession.data?.session ? (
                   <SessionPage
@@ -353,6 +397,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                 >
                   <div className="review-feedback-field">
                     <textarea
+                      className="task-review-feedback"
                       aria-label="Review feedback"
                       rows={1}
                       value={reviewFeedback}
@@ -379,7 +424,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         <button
                           type="button"
                           className="model-combobox-trigger task-model-trigger"
-                          aria-label={`Model for follow-up: ${selectedModel || 'Provider default'}`}
+                          aria-label={`Model for follow-up: ${effectiveSelectedModelLabel}`}
                           aria-expanded={followUpModelOpen}
                           aria-haspopup="listbox"
                           onClick={() => {
@@ -400,24 +445,14 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           }}
                           ref={followUpModelTriggerRef}
                         >
-                          <span>
-                            {selectedModel
-                              ? (() => {
-                                  const selected = models.data?.find(
-                                    (model) => `${model.providerId}/${model.id}` === selectedModel,
-                                  );
-                                  return selected
-                                    ? `${selected.name} · ${selected.providerId}`
-                                    : selectedModel;
-                                })()
-                              : 'Provider default'}
-                          </span>
+                          <span>{effectiveSelectedModelLabel}</span>
                           <span aria-hidden="true">▾</span>
                         </button>
                         {followUpModelOpen &&
                           createPortal(
                             <div
                               className="model-combobox-menu task-model-combobox-portal"
+                              ref={followUpModelMenuRef}
                               style={{
                                 position: 'fixed',
                                 top: followUpModelPosition.top,
@@ -440,7 +475,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                                 <button
                                   type="button"
                                   role="option"
-                                  aria-selected={!selectedModel}
+                                  aria-selected={!effectiveSelectedModel}
                                   onClick={() => {
                                     setSelectedModel('');
                                     setFollowUpModelOpen(false);
@@ -463,7 +498,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                                       <button
                                         type="button"
                                         role="option"
-                                        aria-selected={selectedModel === value}
+                                        aria-selected={effectiveSelectedModel === value}
                                         key={value}
                                         onClick={() => {
                                           setSelectedModel(value);

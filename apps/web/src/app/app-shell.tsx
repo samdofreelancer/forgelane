@@ -70,7 +70,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span className="task-sidebar-brand-icon">
             <LayoutDashboard size={17} />
           </span>
-          {!sidebarCollapsed && <span>Workspace</span>}
+          {!sidebarCollapsed && <span className="task-sidebar-workspace-name">Workspace</span>}
           <button
             className="task-sidebar-toggle"
             type="button"
