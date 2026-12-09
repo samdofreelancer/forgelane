@@ -1,8 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { apiClient } from '../../lib/api-client';
-import { NotificationBell } from '../action-required/notification-bell';
 import { SessionPage } from '../conversation/session-page';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
   const navigate = useNavigate();
@@ -11,12 +10,24 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   const [modelSearch, setModelSearch] = useState('');
   const [followUpModelOpen, setFollowUpModelOpen] = useState(false);
   const [reviewFeedback, setReviewFeedback] = useState('');
-  const [reviewEditorOpen, setReviewEditorOpen] = useState(false);
   const [awaitingAgentResponse, setAwaitingAgentResponse] = useState(false);
   const [awaitingSince, setAwaitingSince] = useState<number | undefined>();
   const [pendingPrompt, setPendingPrompt] = useState('');
-  const reviewFeedbackRef = useRef<HTMLTextAreaElement>(null);
+  const [sessionMetadata, setSessionMetadata] = useState<{ provider: string; model?: string }>();
   const task = useQuery({ queryKey: ['task', taskId], queryFn: () => apiClient.getTask(taskId) });
+  const project = useQuery({
+    queryKey: ['projects'],
+    queryFn: apiClient.listProjects,
+    select: (projects) => projects.find((item) => item.id === task.data?.projectId),
+    enabled: task.isSuccess,
+  });
+  const updateSessionMetadata = useCallback((provider: string, model?: string) => {
+    setSessionMetadata((current) =>
+      current?.provider === provider && current.model === model
+        ? current
+        : { provider, ...(model ? { model } : {}) },
+    );
+  }, []);
   const models = useQuery({
     queryKey: ['models', taskId],
     queryFn: () => apiClient.listModels(taskId),
@@ -72,7 +83,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       setAwaitingAgentResponse(true);
       setAwaitingSince(Math.floor(Date.now() / 1000));
       setPendingPrompt(reviewFeedback);
-      setReviewEditorOpen(false);
     },
     mutationFn: () => {
       const model = models.data?.find((item) => `${item.providerId}/${item.id}` === selectedModel);
@@ -83,7 +93,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       );
     },
     onSuccess: async () => {
-      setReviewEditorOpen(false);
       setReviewFeedback('');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
@@ -102,12 +111,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       setAwaitingAgentResponse(false);
       setAwaitingSince(undefined);
       setPendingPrompt('');
-      setReviewEditorOpen(true);
     },
   });
-  useEffect(() => {
-    if (reviewEditorOpen) reviewFeedbackRef.current?.focus();
-  }, [reviewEditorOpen]);
   if (task.isPending)
     return (
       <main className="page-shell">
@@ -122,28 +127,16 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     );
   return (
     <main className="page-shell task-detail-shell">
-      <header className="topbar">
-        <a className="brand" href="/projects">
-          <span className="brand-mark">F</span>
-          <span>ForgeLane</span>
-        </a>
-        <div className="topbar-actions">
-          <a className="topbar-settings-link mobile-only" href="/settings">Settings</a>
-          <NotificationBell />
-        </div>
-      </header>
       <section className="page-content task-detail-content">
         <header className="task-sticky-header">
-          <a className="back-link" href={`/projects/${task.data.projectId}/board`}>
-            ← Back to board
-          </a>
           <div className="task-title-row">
-            <div>
-              <p className="eyebrow">
-                TASK DETAIL · {task.data.status.replace('_', ' ').toUpperCase()}
-              </p>
-              <h1>{task.data.title}</h1>
-            </div>
+            <a className="back-link" href={`/projects/${task.data.projectId}/board`}>
+              ← Back to board
+            </a>
+            <span className={`task-status-pill status-${task.data.status}`}>
+              {task.data.status.replace('_', ' ').toUpperCase()}
+            </span>
+            <h1>{task.data.title}</h1>
           </div>
         </header>
         <details className="task-context">
@@ -152,6 +145,19 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
           </summary>
           <div className="task-context-content">
             <p className="muted">{task.data.description ?? 'No description provided.'}</p>
+            <section className="task-context-meta" aria-label="Task execution metadata">
+              <span>Project · {project.data?.name ?? task.data.projectId.slice(0, 8)}</span>
+              {project.data?.workspaceId && <span>Workspace · {project.data.workspaceId}</span>}
+              <span>
+                Execution ·{' '}
+                {activeSession.data?.execution.status ?? task.data.status.replace('_', ' ')}
+              </span>
+              {sessionMetadata?.provider && <span>Provider · {sessionMetadata.provider}</span>}
+              {sessionMetadata?.model && <span>Model · {sessionMetadata.model}</span>}
+              {activeSession.data?.session && (
+                <span>Session · {activeSession.data.session.title}</span>
+              )}
+            </section>
           </div>
         </details>
         <div className="task-session-scroll">
@@ -271,8 +277,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               )}
               <button
                 type="button"
-                className="button button-primary"
-                disabled={start.isPending || models.isPending}
+                className="button button-primary button-compact"
+                disabled={start.isPending || models.isPending || models.isError}
                 onClick={() => start.mutate()}
               >
                 {start.isPending ? 'Starting…' : 'Start session'}
@@ -280,8 +286,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             </section>
           )}
           {task.data.status === 'in_progress' && (
-            <section className="execution-launch session-workspace review-workspace panel">
-              <h2>Agent session</h2>
+            <section className="session-workspace review-workspace task-conversation-workspace">
               {task.data.currentExecutionId && activeSession.data?.session ? (
                 <SessionPage
                   sessionId={activeSession.data.session.id}
@@ -289,6 +294,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   awaitingAgentResponse={awaitingAgentResponse}
                   awaitingSince={awaitingSince}
                   expectedPrompt={pendingPrompt}
+                  allowMessage
+                  onSessionMetadata={updateSessionMetadata}
                   onFirstResponse={() => {
                     setAwaitingAgentResponse(false);
                     setAwaitingSince(undefined);
@@ -299,29 +306,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               ) : (
                 <p className="muted">Waiting for the agent session to start…</p>
               )}
-              <section
-                className="review-panel task-review-panel review-panel-disabled"
-                aria-label="Human review"
-              >
-                <div className="review-bar">
-                  <div className="review-bar-copy">
-                    <p className="eyebrow">HUMAN REVIEW</p>
-                    <strong>Available when the agent finishes</strong>
-                  </div>
-                  <div className="review-actions">
-                    <button className="button button-primary" type="button" disabled>
-                      Approve
-                    </button>
-                    <button className="button button-quiet" type="button" disabled>
-                      Request changes
-                    </button>
-                  </div>
-                </div>
-              </section>
             </section>
           )}
           {task.data.status === 'review' && (
-            <section className="execution-launch session-workspace review-workspace panel">
+            <section className="session-workspace review-workspace task-conversation-workspace">
               {task.data.currentExecutionId ? (
                 activeSession.data?.session ? (
                   <SessionPage
@@ -330,6 +318,8 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                     awaitingAgentResponse={awaitingAgentResponse}
                     awaitingSince={awaitingSince}
                     expectedPrompt={pendingPrompt}
+                    allowMessage={false}
+                    onSessionMetadata={updateSessionMetadata}
                     onFirstResponse={() => {
                       setAwaitingAgentResponse(false);
                       setAwaitingSince(undefined);
@@ -341,50 +331,48 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               ) : (
                 <p className="muted">No agent session is attached to this task.</p>
               )}
-              <section className="review-panel task-review-panel">
-                <div className="review-bar">
-                  <div className="review-bar-copy">
-                    <p className="eyebrow">HUMAN REVIEW</p>
-                    <strong>Review agent output</strong>
-                  </div>
-                  <div className="review-actions">
-                    <button
-                      className="button button-primary"
-                      type="button"
+              <section
+                className="review-panel task-review-panel task-composer task-action-bar"
+                aria-label="Human review"
+              >
+                <form
+                  className="review-editor task-composer-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (reviewFeedback.trim() && !requestChanges.isPending && !approve.isPending) {
+                      requestChanges.mutate();
+                    }
+                  }}
+                >
+                  <div className="review-feedback-field">
+                    <textarea
+                      aria-label="Review feedback"
+                      rows={1}
+                      value={reviewFeedback}
+                      onChange={(event) => setReviewFeedback(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' && !event.shiftKey) {
+                          event.preventDefault();
+                          if (
+                            reviewFeedback.trim() &&
+                            !requestChanges.isPending &&
+                            !approve.isPending
+                          ) {
+                            requestChanges.mutate();
+                          }
+                        }
+                      }}
+                      placeholder="Ask for a change, clarification, or another improvement…"
                       disabled={approve.isPending || requestChanges.isPending}
-                      onClick={() => approve.mutate()}
-                    >
-                      {approve.isPending ? 'Approving…' : 'Approve'}
-                    </button>
-                    <button
-                      className="button button-quiet"
-                      type="button"
-                      disabled={approve.isPending || requestChanges.isPending}
-                      aria-expanded={reviewEditorOpen}
-                      onClick={() => setReviewEditorOpen((open) => !open)}
-                    >
-                      {reviewEditorOpen ? 'Close' : 'Request changes'}
-                    </button>
+                    />
                   </div>
-                </div>
-                {reviewEditorOpen && (
-                  <div className="review-editor">
-                    <label className="model-field">
-                      <span>Review feedback</span>
-                      <textarea
-                        ref={reviewFeedbackRef}
-                        rows={3}
-                        value={reviewFeedback}
-                        onChange={(event) => setReviewFeedback(event.target.value)}
-                        placeholder="Describe what the agent should change…"
-                      />
-                    </label>
-                    <label className="model-field">
-                      <span>Model for follow-up</span>
+                  <div className="review-composer-footer task-composer-toolbar">
+                    <div className="review-model-field">
                       <div className="model-combobox">
                         <button
                           type="button"
-                          className="model-combobox-trigger"
+                          className="model-combobox-trigger task-model-trigger"
+                          aria-label={`Model for follow-up: ${selectedModel || 'Provider default'}`}
                           aria-expanded={followUpModelOpen}
                           aria-haspopup="listbox"
                           onClick={() => setFollowUpModelOpen((open) => !open)}
@@ -458,17 +446,35 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           </div>
                         )}
                       </div>
-                    </label>
-                    <button
-                      className="button button-primary"
-                      type="button"
-                      disabled={
-                        !reviewFeedback.trim() || approve.isPending || requestChanges.isPending
-                      }
-                      onClick={() => requestChanges.mutate()}
-                    >
-                      {requestChanges.isPending ? 'Sending feedback…' : 'Send feedback & continue'}
-                    </button>
+                    </div>
+                    <span id="review-feedback-guidance" className="review-feedback-guidance">
+                      {reviewFeedback.trim() ? 'Ready to request changes' : 'Feedback required'}
+                    </span>
+                    <div className="review-composer-actions">
+                      <button
+                        className="button button-quiet button-compact"
+                        type="button"
+                        disabled={approve.isPending || requestChanges.isPending}
+                        onClick={() => approve.mutate()}
+                      >
+                        {approve.isPending ? 'Approving…' : 'Approve'}
+                      </button>
+                      <button
+                        className="button button-primary button-compact"
+                        type="submit"
+                        title={
+                          reviewFeedback.trim()
+                            ? 'Request changes'
+                            : 'Enter feedback to request changes'
+                        }
+                        aria-describedby="review-feedback-guidance"
+                        disabled={
+                          !reviewFeedback.trim() || approve.isPending || requestChanges.isPending
+                        }
+                      >
+                        {requestChanges.isPending ? 'Starting agent…' : 'Request changes'}
+                      </button>
+                    </div>
                     {requestChanges.isPending && (
                       <div className="agent-progress" role="status" aria-live="polite">
                         <span className="agent-progress-spinner" aria-hidden="true" />
@@ -481,7 +487,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                       </div>
                     )}
                   </div>
-                )}
+                </form>
                 {(approve.isError || requestChanges.isError) && (
                   <p className="error-text">
                     {approve.error?.message ?? requestChanges.error?.message}

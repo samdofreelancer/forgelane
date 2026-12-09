@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, FolderKanban, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
 export function ProjectListPage() {
@@ -15,6 +15,11 @@ export function ProjectListPage() {
     queryFn: apiClient.listWorkspaces,
     enabled: isCreating,
   });
+  useEffect(() => {
+    if (!workspaceId && workspaces.data?.length === 1) {
+      setWorkspaceId(workspaces.data[0]?.workspaceId ?? '');
+    }
+  }, [workspaceId, workspaces.data]);
   const createProject = useMutation({
     mutationFn: apiClient.createProject,
     onSuccess: async () => {
@@ -28,7 +33,11 @@ export function ProjectListPage() {
   });
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    createProject.mutate({ name, workspaceId: workspaceId || null });
+    if (!workspaceId) {
+      setError('Connect an Agent Host workspace before creating a project.');
+      return;
+    }
+    createProject.mutate({ name, workspaceId });
   }
   return (
     <main className="page-shell">
@@ -80,7 +89,7 @@ export function ProjectListPage() {
                 value={workspaceId}
                 onChange={(event) => setWorkspaceId(event.target.value)}
               >
-                <option value="">Not connected</option>
+                <option value="">Select a registered workspace</option>
                 {workspaces.data?.map((workspace) => (
                   <option key={workspace.workspaceId} value={workspace.workspaceId}>
                     {workspace.workspaceId}
@@ -90,7 +99,13 @@ export function ProjectListPage() {
               <button
                 className="button button-primary"
                 type="submit"
-                disabled={createProject.isPending}
+                disabled={
+                  createProject.isPending ||
+                  workspaces.isPending ||
+                  workspaces.isError ||
+                  !workspaceId ||
+                  !workspaces.data?.some((workspace) => workspace.workspaceId === workspaceId)
+                }
               >
                 {createProject.isPending ? 'Creating…' : 'Create project'}
               </button>
@@ -105,6 +120,12 @@ export function ProjectListPage() {
             {workspaces.isError && (
               <p className="error-text">
                 Could not load registered workspaces: {workspaces.error.message}
+              </p>
+            )}
+            {workspaces.isSuccess && workspaces.data.length === 0 && (
+              <p className="error-text" role="alert">
+                No workspaces are registered with Agent Host. Start or connect an Agent Host before
+                creating a project.
               </p>
             )}
             {error && (

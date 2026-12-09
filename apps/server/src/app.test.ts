@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildServer } from './app';
-import { StaticTokenAuthAdapter } from './auth/local-auth';
 import type { ServerDependencies } from './dependencies';
 
 describe('HTTP API', () => {
@@ -14,7 +13,7 @@ describe('HTTP API', () => {
         create: vi.fn().mockResolvedValue({
           id: '11111111-1111-4111-8111-111111111111',
           name: 'ForgeLane',
-          workspaceId: null,
+          workspaceId: 'workspace-main',
           createdAt: new Date('2026-12-05T00:00:00.000Z'),
           updatedAt: new Date('2026-12-05T00:00:00.000Z'),
         }),
@@ -31,9 +30,11 @@ describe('HTTP API', () => {
       eventBus: {
         subscribe: vi.fn().mockReturnValue(() => undefined),
       },
-      auth: new StaticTokenAuthAdapter('test-secret-123456789012345678901234'),
-      tailscaleAuth: { allowedUsers: ['owner@example.com'] },
-      hostAuth: new StaticTokenAuthAdapter('host-secret-123456789012345678901234'),
+      hostAuth: {
+        authenticate: vi.fn(
+          async (token: string | undefined) => token === 'host-secret-123456789012345678901234',
+        ),
+      },
       hostEventIngest: { handle: vi.fn().mockResolvedValue({ accepted: true, duplicate: false }) },
       executionService: {
         listWorkspaces: vi.fn().mockResolvedValue([{ workspaceId: 'workspace-main' }]),
@@ -81,18 +82,10 @@ describe('HTTP API', () => {
     await app.close();
   });
 
-  it('rejects requests without the local bearer token', async () => {
-    const response = await app.inject({ method: 'GET', url: '/api/projects' });
-
-    expect(response.statusCode).toBe(401);
-    expect(response.json()).toMatchObject({ error: 'unauthorized' });
-  });
-
-  it('lists projects for an authenticated local user', async () => {
+  it('allows local API requests without a browser access token', async () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/projects',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
 
     expect(response.statusCode).toBe(200);
@@ -100,53 +93,18 @@ describe('HTTP API', () => {
     expect(dependencies.projects.list).toHaveBeenCalledOnce();
   });
 
-  it('authenticates an allowlisted Tailscale identity without a browser token', async () => {
-    const session = await app.inject({
-      method: 'GET',
-      url: '/api/auth/session',
-      headers: { 'tailscale-user-login': 'OWNER@example.com' },
-    });
-    expect(session.statusCode).toBe(200);
-    expect(session.json()).toEqual({ authenticated: true });
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/projects',
-      headers: { 'tailscale-user-login': 'owner@example.com' },
-    });
-    expect(response.statusCode).toBe(200);
-  });
-
-  it('does not authenticate an unapproved Tailscale identity', async () => {
-    const session = await app.inject({
-      method: 'GET',
-      url: '/api/auth/session',
-      headers: { 'tailscale-user-login': 'other@example.com' },
-    });
-    expect(session.statusCode).toBe(200);
-    expect(session.json()).toEqual({ authenticated: false });
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/projects',
-      headers: { 'tailscale-user-login': 'other@example.com' },
-    });
-    expect(response.statusCode).toBe(401);
-  });
-
   it('validates and creates a project', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/projects',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
-      payload: { name: 'ForgeLane' },
+      payload: { name: 'ForgeLane', workspaceId: 'workspace-main' },
     });
 
     expect(response.statusCode).toBe(201);
-    expect(response.json()).toMatchObject({ name: 'ForgeLane', workspaceId: null });
+    expect(response.json()).toMatchObject({ name: 'ForgeLane', workspaceId: 'workspace-main' });
     expect(dependencies.projects.create).toHaveBeenCalledWith({
       name: 'ForgeLane',
-      workspaceId: null,
+      workspaceId: 'workspace-main',
     });
   });
 
@@ -154,7 +112,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/projects',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { name: '   ' },
     });
 
@@ -166,7 +123,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/projects/11111111-1111-4111-8111-111111111111/tasks',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { title: 'A task' },
     });
 
@@ -198,7 +154,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: `/api/projects/${project.id}/tasks`,
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { title: 'Implement API' },
     });
 
@@ -221,7 +176,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/projects/not-a-uuid',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
 
     expect(response.statusCode).toBe(400);
@@ -233,63 +187,16 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/sessions/11111111-1111-4111-8111-111111111111/events?after=-1',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
 
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: 'validation_error' });
   });
 
-  it('rejects an invalid bearer token', async () => {
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/projects',
-      headers: { authorization: 'Bearer incorrect-token' },
-    });
-
-    expect(response.statusCode).toBe(401);
-    expect(dependencies.projects.list).not.toHaveBeenCalled();
-  });
-
-  it('creates an HttpOnly browser session cookie and accepts it for API requests', async () => {
-    const login = await app.inject({
-      method: 'POST',
-      url: '/api/auth/session',
-      payload: { token: 'test-secret-123456789012345678901234' },
-    });
-
-    expect(login.statusCode).toBe(200);
-    expect(login.json()).toEqual({ authenticated: true });
-    const cookie = login.headers['set-cookie'];
-    expect(cookie).toContain('HttpOnly');
-    expect(cookie).toContain('SameSite=Strict');
-
-    const response = await app.inject({
-      method: 'GET',
-      url: '/api/projects',
-      headers: { cookie: (Array.isArray(cookie) ? cookie[0] : cookie)?.split(';')[0] ?? '' },
-    });
-
-    expect(response.statusCode).toBe(200);
-  });
-
-  it('rejects invalid login credentials without creating a session', async () => {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/auth/session',
-      payload: { token: 'wrong-token-123456789012345678901234' },
-    });
-
-    expect(response.statusCode).toBe(401);
-    expect(response.json()).toMatchObject({ error: 'invalid_credentials' });
-    expect(response.headers['set-cookie']).toBeUndefined();
-  });
-
   it('starts an execution with the selected provider model', async () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/tasks/22222222-2222-4222-8222-222222222222/executions',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { model: { providerId: 'openai', modelId: 'gpt-6' } },
     });
     expect(response.statusCode).toBe(201);
@@ -303,7 +210,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/workspaces',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual([{ workspaceId: 'workspace-main' }]);
@@ -314,7 +220,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/sessions/44444444-4444-4444-8444-444444444444/messages',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { text: 'Continue', model: { providerId: 'openai', modelId: 'gpt-6' } },
     });
     expect(response.statusCode).toBe(202);
@@ -328,7 +233,6 @@ describe('HTTP API', () => {
     const unauthorized = await app.inject({
       method: 'POST',
       url: '/api/host/events',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: {
         type: 'provider.event',
         provider: 'opencode',
@@ -369,7 +273,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'GET',
       url: '/api/action-required',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject([
@@ -381,7 +284,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/approvals/55555555-5555-4555-8555-555555555555/resolve',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { kind: 'permission', decision: 'once' },
     });
     expect(response.statusCode).toBe(200);
@@ -395,7 +297,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/tasks/22222222-2222-4222-8222-222222222222/review/approve',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
     });
     expect(response.statusCode).toBe(200);
     expect(vi.mocked(dependencies.reviewService.approve)).toHaveBeenCalledWith(
@@ -407,7 +308,6 @@ describe('HTTP API', () => {
     const response = await app.inject({
       method: 'POST',
       url: '/api/tasks/22222222-2222-4222-8222-222222222222/review/request-changes',
-      headers: { authorization: 'Bearer test-secret-123456789012345678901234' },
       payload: { feedback: 'Please add integration tests' },
     });
     expect(response.statusCode).toBe(201);

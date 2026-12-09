@@ -1,8 +1,43 @@
 // @vitest-environment happy-dom
 
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
-import { ApprovalCard, TurnView } from './session-page';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApprovalCard, scrollConversationToBottom, TurnView } from './session-page';
+
+afterEach(() => cleanup());
+
+describe('conversation auto-scroll', () => {
+  it('scrolls the Task Detail container, not the visible-overflow feed, when embedded', () => {
+    const taskScroll = document.createElement('div');
+    taskScroll.className = 'task-session-scroll';
+    const feed = document.createElement('div');
+    feed.className = 'conversation-feed';
+    taskScroll.append(feed);
+    document.body.append(taskScroll);
+    Object.defineProperty(taskScroll, 'scrollHeight', { configurable: true, value: 920 });
+    const outerScroll = vi.fn();
+    const innerScroll = vi.fn();
+    taskScroll.scrollTo = outerScroll;
+    feed.scrollTo = innerScroll;
+
+    scrollConversationToBottom(feed, true);
+
+    expect(outerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
+    expect(innerScroll).not.toHaveBeenCalled();
+    taskScroll.remove();
+  });
+
+  it('keeps standalone sessions scrolling their own conversation feed', () => {
+    const feed = document.createElement('div');
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 640 });
+    const scroll = vi.fn();
+    feed.scrollTo = scroll;
+
+    scrollConversationToBottom(feed, false);
+
+    expect(scroll).toHaveBeenCalledWith({ top: 640, behavior: 'auto' });
+  });
+});
 
 describe('TurnView response metadata', () => {
   const turn = (status: 'streaming' | 'completed' | 'error') => ({
@@ -51,6 +86,68 @@ describe('TurnView response metadata', () => {
     );
 
     expect(screen.getByText('10 tok/s')).toBeTruthy();
+  });
+
+  it('keeps tool calls inside one collapsed group instead of expanding them as a flat list', () => {
+    const { container } = render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'tool-1',
+              type: 'tool',
+              toolName: 'Bash',
+              toolState: 'completed',
+              input: { command: 'pwd' },
+              output: { result: '/workspace' },
+            },
+            {
+              id: 'tool-2',
+              type: 'tool',
+              toolName: 'Read',
+              toolState: 'completed',
+              input: { filePath: 'README.md' },
+              output: { content: 'Project readme' },
+            },
+          ] as never,
+        }}
+      />,
+    );
+
+    const group = container.querySelector('details.tool-activity-group');
+    expect(group).toBeTruthy();
+    expect(group?.hasAttribute('open')).toBe(false);
+    expect(screen.getByText('2 calls')).toBeTruthy();
+    expect(group?.querySelectorAll(':scope > details.tool-activity')).toHaveLength(2);
+  });
+
+  it('surfaces the latest tool activity without expanding the tool-call group', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('streaming'),
+          parts: [
+            {
+              id: 'tool-running',
+              type: 'tool',
+              toolName: 'shell',
+              toolState: 'Running',
+              input: { command: 'bun run typecheck' },
+            },
+          ] as never,
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/Latest · shell · Running · bun run typecheck/)).toBeTruthy();
+    expect(screen.getByText('1 call')).toBeTruthy();
+  });
+
+  it('does not add a redundant Response label inside an assistant turn', () => {
+    render(<TurnView turn={turn('completed')} />);
+    expect(screen.queryByText('Response')).toBeNull();
+    expect(screen.getByText('Finished response')).toBeTruthy();
   });
 
   it('adds a navigable contents list for long responses with three or more sections', () => {

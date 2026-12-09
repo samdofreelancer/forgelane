@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppShell } from '../../app/app-shell';
 import { TaskDetailPage } from './task-detail-page';
@@ -13,11 +13,55 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('task detail workspace navigation', () => {
+  it('disables starting a session when the model catalog cannot be loaded', async () => {
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const task = {
+      id: taskId,
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Task with unavailable models',
+      description: null,
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === `/api/tasks/${taskId}`)
+          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+        if (url === `/api/tasks/${taskId}/models`)
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: 'agent_host_error' }), { status: 502 }),
+          );
+        if (url === '/api/action-required')
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Could not load models:/)).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
   it('provides a board shortcut, recent task links, and a collapsible sidebar', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
     const currentTaskId = '22222222-2222-4222-8222-222222222222';
@@ -60,7 +104,21 @@ describe('task detail workspace navigation', () => {
         if (url === `/api/tasks/${currentTaskId}/models`)
           return Promise.resolve(new Response('[]', { status: 200 }));
         if (url === '/api/action-required')
-          return Promise.resolve(new Response('[]', { status: 200 }));
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: '66666666-6666-4666-8666-666666666666',
+                  sessionId: '77777777-7777-4777-8777-777777777777',
+                  sessionTitle: 'Session waiting for permission',
+                  kind: 'permission',
+                  title: 'Read workspace',
+                  createdAt: '2026-12-06T00:00:00.000Z',
+                },
+              ]),
+              { status: 200 },
+            ),
+          );
         return Promise.resolve(new Response('[]', { status: 200 }));
       }),
     );
@@ -82,6 +140,24 @@ describe('task detail workspace navigation', () => {
       'page',
     );
     expect(screen.getByRole('link', { name: /Current task/ })).toBeTruthy();
+    expect(screen.getByText('OPEN')).toBeTruthy();
+    const taskDetails = screen.getByText('Description & task details').closest('details');
+    expect(taskDetails?.open).toBe(false);
+    expect(taskDetails?.querySelector('summary')?.textContent?.trim()).toBe(
+      'Description & task details',
+    );
+    expect(taskDetails?.querySelector('summary')?.textContent).not.toContain('Current task');
+    expect(document.querySelector('header.task-sticky-header .task-context-meta')).toBeNull();
+    expect(taskDetails?.querySelector('.task-context-meta')).toBeTruthy();
+    expect(taskDetails?.querySelector('.task-context-content')).toBeTruthy();
+    expect(taskDetails?.textContent).toContain('Project ·');
+    expect(taskDetails?.textContent).toContain('Execution ·');
+    const actionRequiredLink = await screen.findByRole('link', {
+      name: /Session waiting for permission/,
+    });
+    expect(actionRequiredLink.getAttribute('href')).toBe(
+      '/sessions/77777777-7777-4777-8777-777777777777',
+    );
     expect(
       screen.getByRole('navigation', { name: 'Recent tasks' }).querySelectorAll('a'),
     ).toHaveLength(6);
@@ -94,5 +170,240 @@ describe('task detail workspace navigation', () => {
     expect(screen.getByRole('link', { name: 'Project board' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(await screen.findByText('Recent review task')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open workspace navigation' }));
+    expect(
+      document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Close workspace navigation' }));
+    expect(
+      document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
+    ).toBe(false);
+  });
+
+  it.each([
+    { status: 'in_progress', shouldShowReview: false },
+    { status: 'review', shouldShowReview: true },
+  ])(
+    'shows Human Review only in review status (status: $status)',
+    async ({ status, shouldShowReview }) => {
+      const projectId = '11111111-1111-4111-8111-111111111111';
+      const currentTaskId = '22222222-2222-4222-8222-222222222222';
+      const task = {
+        id: currentTaskId,
+        projectId,
+        title: 'Task under execution',
+        description: null,
+        status,
+        currentExecutionId: null,
+        createdAt: '2026-12-05T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z',
+      };
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === `/api/tasks/${currentTaskId}`)
+            return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+          if (url === `/api/tasks/${currentTaskId}/models`)
+            return Promise.resolve(new Response('[]', { status: 200 }));
+          if (url === `/api/projects/${projectId}/tasks`)
+            return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+          if (url === '/api/action-required')
+            return Promise.resolve(new Response('[]', { status: 200 }));
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        }),
+      );
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <AppShell>
+            <TaskDetailPage taskId={currentTaskId} />
+          </AppShell>
+        </QueryClientProvider>,
+      );
+
+      if (shouldShowReview) {
+        const reviewBar = await screen.findByRole('region', { name: 'Human review' });
+        expect(reviewBar.classList.contains('task-action-bar')).toBe(true);
+        expect(reviewBar.classList.contains('task-review-panel')).toBe(true);
+        const approveButton = screen.getByRole('button', { name: 'Approve' });
+        const requestChangesButton = screen.getByRole('button', { name: 'Request changes' });
+        expect(approveButton.className).toContain('button-compact');
+        expect(requestChangesButton.className).toContain('button-compact');
+        expect(approveButton.parentElement).toBe(requestChangesButton.parentElement);
+        expect(approveButton.parentElement?.classList.contains('review-composer-actions')).toBe(
+          true,
+        );
+        expect(screen.queryByText('HUMAN REVIEW')).toBeNull();
+        expect(screen.queryByText('Continue the conversation or approve the result')).toBeNull();
+        expect(
+          screen.getByPlaceholderText('Ask for a change, clarification, or another improvement…'),
+        ).toBeTruthy();
+        expect(screen.getByText('Feedback required').className).toBe('review-feedback-guidance');
+        expect(
+          screen.getByText('Feedback required').closest('.review-composer-footer'),
+        ).toBeTruthy();
+        const modelTrigger = screen.getByRole('button', { name: /Provider default/ });
+        expect(modelTrigger.closest('.review-composer-footer')).toBe(
+          approveButton.closest('.review-composer-footer'),
+        );
+      } else {
+        await screen.findByText('Waiting for the agent session to start…');
+        expect(screen.queryByRole('region', { name: 'Human review' })).toBeNull();
+        expect(screen.queryByText('HUMAN REVIEW')).toBeNull();
+      }
+    },
+  );
+
+  it('sends review composer feedback immediately as a follow-up execution', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const currentTaskId = '22222222-2222-4222-8222-222222222222';
+    const task = {
+      id: currentTaskId,
+      projectId,
+      title: 'Task under review',
+      description: null,
+      status: 'review',
+      currentExecutionId: null,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `/api/tasks/${currentTaskId}`)
+        return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+      if (url === `/api/tasks/${currentTaskId}/models`)
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === `/api/projects/${projectId}/tasks`)
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      if (url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === `/api/tasks/${currentTaskId}/review/request-changes` && init?.method === 'POST')
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              execution: { id: '44444444-4444-4444-8444-444444444444', status: 'running' },
+              session: { id: '55555555-5555-4555-8555-555555555555', title: 'Task under review' },
+              task: { ...task, status: 'in_progress' },
+              alreadyRunning: false,
+            }),
+            { status: 201 },
+          ),
+        );
+      return Promise.resolve(new Response('null', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={currentTaskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    const feedback = await screen.findByRole('textbox', { name: 'Review feedback' });
+    fireEvent.change(feedback, { target: { value: 'Add an integration test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Request changes' }));
+
+    await vi.waitFor(() => {
+      const request = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === `/api/tasks/${currentTaskId}/review/request-changes` &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(request).toBeDefined();
+      if (!request) throw new Error('Expected review feedback request');
+      expect(JSON.parse(String((request[1] as RequestInit).body))).toEqual({
+        feedback: 'Add an integration test',
+      });
+    });
+  });
+
+  it('uses the same compact bottom composer toolbar while an execution is running', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const currentTaskId = '22222222-2222-4222-8222-222222222222';
+    const sessionId = '55555555-5555-4555-8555-555555555555';
+    const task = {
+      id: currentTaskId,
+      projectId,
+      title: 'Task under execution',
+      description: null,
+      status: 'in_progress',
+      currentExecutionId: '44444444-4444-4444-8444-444444444444',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn().mockImplementation(() => ({ close: vi.fn() })),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === `/api/tasks/${currentTaskId}`)
+          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+        if (url === `/api/tasks/${currentTaskId}/models`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/tasks/${currentTaskId}/session`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: { id: sessionId, title: 'Task session' },
+                execution: { status: 'running' },
+              }),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/sessions/${sessionId}`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: { id: sessionId, title: 'Task session', provider: 'opencode' },
+                execution: { id: task.currentExecutionId, status: 'running' },
+                task,
+              }),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/sessions/${sessionId}/approvals`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/projects/${projectId}/tasks`)
+          return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+        if (url === '/api/action-required')
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={currentTaskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    const textarea = await screen.findByRole('textbox', { name: 'Message the agent' });
+    expect(textarea.getAttribute('placeholder')).toBe('Steer the agent or add context…');
+    const composer = container.querySelector('.embedded-session-composer.task-composer');
+    expect(composer).toBeTruthy();
+    expect(composer?.classList.contains('task-action-bar')).toBe(true);
+    expect(composer?.querySelector('.task-composer-toolbar')).toBeTruthy();
+    const workspace = container.querySelector('.task-conversation-workspace');
+    const feed = workspace?.querySelector('.embedded-session .conversation-feed');
+    expect(workspace).toBeTruthy();
+    expect(workspace?.classList.contains('review-workspace')).toBe(true);
+    expect(feed?.parentElement?.classList.contains('session-content')).toBe(true);
+    expect(composer?.parentElement).toBe(feed?.parentElement);
+    expect(screen.getByText('opencode')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
+    expect(composer?.querySelector('.embedded-session-message-label')).toBeNull();
   });
 });

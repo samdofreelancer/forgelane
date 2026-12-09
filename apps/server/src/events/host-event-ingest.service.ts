@@ -24,10 +24,7 @@ export class HostEventIngestService {
 
   async handle(
     event: HostEvent,
-  ): Promise<
-    | { accepted: true; duplicate: boolean; cursor?: number; ignored?: boolean }
-    | { accepted: false; reason: string }
-  > {
+  ): Promise<{ accepted: true; duplicate: boolean; cursor?: number; ignored?: boolean }> {
     if (event.type !== 'provider.event') return { accepted: true, duplicate: false };
     const providerSessionId = event.sessionId ?? sessionIdFromPayload(event);
     if (!providerSessionId) return { accepted: true, duplicate: false, ignored: true };
@@ -36,7 +33,11 @@ export class HostEventIngestService {
       event.provider,
       providerSessionId,
     );
-    if (!session) return { accepted: false, reason: 'session_not_found' };
+    // OpenCode's event stream is service-wide and includes sessions started
+    // outside ForgeLane. Acknowledge those events instead of returning 409:
+    // the Host forwarder is ordered, so retrying an unrelated session forever
+    // would block every subsequent ForgeLane event (including execution end).
+    if (!session) return { accepted: true, duplicate: false, ignored: true };
 
     const providerEventId =
       event.providerEventId ??

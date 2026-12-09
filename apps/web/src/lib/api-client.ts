@@ -64,17 +64,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 export const apiClient = {
-  async getSession(): Promise<{ authenticated: boolean }> {
-    return z
-      .object({ authenticated: z.boolean() })
-      .parse(await request<unknown>('/api/auth/session'));
-  },
-  async login(token: string): Promise<void> {
-    await request<unknown>('/api/auth/session', {
-      method: 'POST',
-      body: JSON.stringify({ token }),
-    });
-  },
   async listProjects(): Promise<Project[]> {
     return z.array(projectSchema).parse(await request<unknown>('/api/projects'));
   },

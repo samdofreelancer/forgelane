@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocation, useRouterState } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  Bell,
   CheckCircle2,
   Circle,
   LayoutDashboard,
@@ -20,6 +21,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isNavigating = useRouterState({ select: (state) => state.status === 'pending' });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const taskId = location.pathname.match(/^\/tasks\/([^/]+)/)?.[1];
   const routeProjectId = location.pathname.match(/^\/projects\/([^/]+)\/board/)?.[1];
   const task = useQuery({
@@ -28,6 +30,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     enabled: Boolean(taskId),
   });
   const projects = useQuery({ queryKey: ['projects'], queryFn: apiClient.listProjects });
+  const actionRequired = useQuery({
+    queryKey: ['action-required'],
+    queryFn: apiClient.listActionRequired,
+    refetchInterval: 15_000,
+  });
   const activeProjectId = routeProjectId ?? task.data?.projectId ?? projects.data?.[0]?.id;
   const projectTasks = useQuery({
     queryKey: ['tasks', activeProjectId],
@@ -47,7 +54,18 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={`app-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-      <aside className="task-navigation-sidebar" aria-label="Workspace navigation">
+      {mobileSidebarOpen && (
+        <button
+          type="button"
+          className="task-sidebar-backdrop"
+          aria-label="Close workspace navigation"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+      <aside
+        className={`task-navigation-sidebar${mobileSidebarOpen ? ' mobile-open' : ''}`}
+        aria-label="Workspace navigation"
+      >
         <div className="task-sidebar-heading">
           <span className="task-sidebar-brand-icon">
             <LayoutDashboard size={17} />
@@ -75,6 +93,40 @@ export function AppShell({ children }: { children: ReactNode }) {
             {!sidebarCollapsed && <span>Project board</span>}
           </a>
         )}
+        <div className="task-sidebar-divider" />
+        <div className="task-sidebar-section-heading">
+          <Bell size={15} />
+          {!sidebarCollapsed && <span>Action Required</span>}
+          {!sidebarCollapsed && (actionRequired.data?.length ?? 0) > 0 && (
+            <small className="task-sidebar-task-count">{actionRequired.data?.length}</small>
+          )}
+        </div>
+        <nav
+          className="task-sidebar-task-list task-sidebar-action-list"
+          aria-label="Action Required"
+        >
+          {actionRequired.data?.map((item) => (
+            <a
+              className="task-sidebar-task"
+              href={`/sessions/${item.sessionId}`}
+              key={item.id}
+              title={`${item.sessionTitle} · ${item.kind}`}
+            >
+              <Bell size={15} />
+              {!sidebarCollapsed && (
+                <span className="task-sidebar-task-copy">
+                  <strong>{item.sessionTitle}</strong>
+                  <small>
+                    {item.kind === 'permission' ? 'Permission required' : 'Decision required'}
+                  </small>
+                </span>
+              )}
+            </a>
+          ))}
+          {actionRequired.isSuccess && actionRequired.data.length === 0 && !sidebarCollapsed && (
+            <p className="task-sidebar-hint">No pending actions</p>
+          )}
+        </nav>
         <div className="task-sidebar-divider" />
         <div className="task-sidebar-section-heading">
           <ListTodo size={15} />
@@ -143,6 +195,15 @@ export function AppShell({ children }: { children: ReactNode }) {
         </a>
       </aside>
       <div className="app-shell-main" aria-busy={isNavigating}>
+        <button
+          type="button"
+          className="task-sidebar-mobile-trigger"
+          aria-label="Open workspace navigation"
+          aria-expanded={mobileSidebarOpen}
+          onClick={() => setMobileSidebarOpen(true)}
+        >
+          <PanelLeftOpen size={18} />
+        </button>
         <div className="app-route-progress" data-visible={isNavigating} aria-hidden="true" />
         <div className="app-route-transition" key={location.pathname}>
           {children}

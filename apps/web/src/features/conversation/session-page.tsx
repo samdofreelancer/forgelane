@@ -1,6 +1,6 @@
 import { type ConversationTurn, groupProviderEvents } from '@forgelane/conversation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, CircleStop, Copy } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, CircleStop, Copy } from 'lucide-react';
 import {
   Children,
   cloneElement,
@@ -52,6 +52,18 @@ function toProviderEvent(event: StreamEvent) {
   };
 }
 
+function conversationScrollContainer(feed: HTMLDivElement, embedded: boolean): HTMLElement {
+  if (embedded) {
+    return feed.closest<HTMLElement>('.task-session-scroll') ?? feed;
+  }
+  return feed;
+}
+
+export function scrollConversationToBottom(feed: HTMLDivElement, embedded: boolean): void {
+  const container = conversationScrollContainer(feed, embedded);
+  container.scrollTo({ top: container.scrollHeight, behavior: 'auto' });
+}
+
 export function TurnView({ turn }: { turn: ConversationTurn }) {
   const textParts = turn.parts.filter(
     (part) => part.type === 'text' && typeof part.content === 'string' && part.content.length > 0,
@@ -76,6 +88,15 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
   };
   let taskCheckboxIndex = 0;
   const toolParts = turn.parts.filter((part) => part.type === 'tool');
+  const latestTool = toolParts.at(-1);
+  const latestToolInput = latestTool?.input;
+  const latestToolTarget =
+    latestToolInput && typeof latestToolInput === 'object'
+      ? ['command', 'filePath', 'path', 'pattern', 'url']
+          .map((key) => Reflect.get(latestToolInput, key))
+          .find((value): value is string => typeof value === 'string' && value.length > 0)
+      : undefined;
+  const latestToolState = latestTool?.toolState ?? 'Activity';
   const [copied, setCopied] = useState(false);
   if (!response && toolParts.length === 0) return null;
   const duration =
@@ -118,47 +139,59 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
       </header>
       {toolParts.length > 0 && (
         <section className="tool-activity-list" aria-label="Tool activity">
-          <strong className="conversation-section-label">Tool call</strong>
-          {toolParts.map((part) => {
-            const state = part.toolState ?? 'Activity';
-            const stateClass = state.toLowerCase().replace(/[^a-z]+/g, '-');
-            const input =
-              part.input === undefined ? undefined : JSON.stringify(part.input, null, 2);
-            const output =
-              part.output === undefined ? part.content : JSON.stringify(part.output, null, 2);
-            return (
-              <details className="tool-activity" key={part.id}>
-                <summary>
-                  <span className={`tool-activity-status ${stateClass}`} aria-hidden="true" />
-                  <strong>{part.toolName ?? 'Tool'}</strong>
-                  <span>{state}</span>
-                </summary>
-                {(input || output) && (
-                  <div className="tool-activity-details">
-                    {input && (
-                      <pre>
-                        <strong>Input</strong>
-                        {'\n'}
-                        {input}
-                      </pre>
-                    )}
-                    {output && (
-                      <pre>
-                        <strong>Output</strong>
-                        {'\n'}
-                        {output}
-                      </pre>
-                    )}
-                  </div>
-                )}
-              </details>
-            );
-          })}
+          <details className="tool-activity-group">
+            <summary>
+              <strong>Tool calls</strong>
+              <span>
+                {toolParts.length} {toolParts.length === 1 ? 'call' : 'calls'}
+              </span>
+              {latestTool && (
+                <small className="tool-activity-latest">
+                  Latest · {latestTool.toolName ?? 'Tool'} · {latestToolState}
+                  {latestToolTarget ? ` · ${latestToolTarget}` : ''}
+                </small>
+              )}
+            </summary>
+            {toolParts.map((part) => {
+              const state = part.toolState ?? 'Activity';
+              const stateClass = state.toLowerCase().replace(/[^a-z]+/g, '-');
+              const input =
+                part.input === undefined ? undefined : JSON.stringify(part.input, null, 2);
+              const output =
+                part.output === undefined ? part.content : JSON.stringify(part.output, null, 2);
+              return (
+                <details className="tool-activity" key={part.id}>
+                  <summary>
+                    <span className={`tool-activity-status ${stateClass}`} aria-hidden="true" />
+                    <strong>{part.toolName ?? 'Tool'}</strong>
+                    <span>{state}</span>
+                  </summary>
+                  {(input || output) && (
+                    <div className="tool-activity-details">
+                      {input && (
+                        <pre>
+                          <strong>Input</strong>
+                          {'\n'}
+                          {input}
+                        </pre>
+                      )}
+                      {output && (
+                        <pre>
+                          <strong>Output</strong>
+                          {'\n'}
+                          {output}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                </details>
+              );
+            })}
+          </details>
         </section>
       )}
       {response && (
         <section className="conversation-response">
-          <strong className="conversation-section-label">Response</strong>
           <div className="conversation-part">
             {headings.length >= 3 && (
               <nav className="response-toc" aria-label="Response contents">
@@ -340,6 +373,20 @@ function formDescription(payload: unknown): string | undefined {
   return typeof description === 'string' && description.trim() ? description : undefined;
 }
 
+function permissionDetails(payload: unknown): { message?: string; resources: string[] } {
+  if (typeof payload !== 'object' || payload === null) return { resources: [] };
+  const data = Reflect.get(payload, 'data');
+  if (typeof data !== 'object' || data === null) return { resources: [] };
+  const message = Reflect.get(data, 'message');
+  const rawResources = Reflect.get(data, 'resources');
+  return {
+    ...(typeof message === 'string' && message.trim() ? { message } : {}),
+    resources: Array.isArray(rawResources)
+      ? rawResources.filter((resource): resource is string => typeof resource === 'string')
+      : [],
+  };
+}
+
 export function ApprovalCard({
   approval,
   onResolve,
@@ -351,6 +398,7 @@ export function ApprovalCard({
 }) {
   const fields = questionFields(approval.payload);
   const description = formDescription(approval.payload);
+  const permission = permissionDetails(approval.payload);
   const [values, setValues] = useState<Record<string, unknown>>(() =>
     Object.fromEntries(
       fields.map((field) => [
@@ -381,32 +429,44 @@ export function ApprovalCard({
         {description && <p className="approval-description">{description}</p>}
       </div>
       {approval.kind === 'permission' ? (
-        <div className="approval-actions">
-          <button
-            className="button button-primary"
-            type="button"
-            disabled={pending}
-            onClick={() => onResolve({ kind: 'permission', decision: 'once' })}
-          >
-            Allow once
-          </button>
-          <button
-            className="button button-quiet"
-            type="button"
-            disabled={pending}
-            onClick={() => onResolve({ kind: 'permission', decision: 'always' })}
-          >
-            Always allow
-          </button>
-          <button
-            className="button button-danger"
-            type="button"
-            disabled={pending}
-            onClick={() => onResolve({ kind: 'permission', decision: 'reject' })}
-          >
-            Deny
-          </button>
-        </div>
+        <>
+          {permission.message && <p className="approval-description">{permission.message}</p>}
+          {permission.resources.length > 0 && (
+            <ul className="approval-resources" aria-label="Requested resources">
+              {permission.resources.map((resource) => (
+                <li key={resource}>
+                  <code>{resource}</code>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="approval-actions">
+            <button
+              className="button button-primary"
+              type="button"
+              disabled={pending}
+              onClick={() => onResolve({ kind: 'permission', decision: 'once' })}
+            >
+              Allow once
+            </button>
+            <button
+              className="button button-quiet"
+              type="button"
+              disabled={pending}
+              onClick={() => onResolve({ kind: 'permission', decision: 'always' })}
+            >
+              Always allow
+            </button>
+            <button
+              className="button button-danger"
+              type="button"
+              disabled={pending}
+              onClick={() => onResolve({ kind: 'permission', decision: 'reject' })}
+            >
+              Deny
+            </button>
+          </div>
+        </>
       ) : (
         <form
           className="approval-decision"
@@ -595,6 +655,8 @@ export function SessionPage({
   awaitingSince,
   expectedPrompt = '',
   onFirstResponse,
+  allowMessage = false,
+  onSessionMetadata,
 }: {
   sessionId: string;
   embedded?: boolean;
@@ -602,10 +664,13 @@ export function SessionPage({
   awaitingSince?: number | undefined;
   expectedPrompt?: string;
   onFirstResponse?: () => void;
+  allowMessage?: boolean;
+  onSessionMetadata?: (provider: string, model?: string) => void;
 }) {
   const queryClient = useQueryClient();
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
+  const [messageDraft, setMessageDraft] = useState('');
   const conversationFeedRef = useRef<HTMLDivElement>(null);
   const context = useQuery({
     queryKey: ['session', sessionId],
@@ -620,9 +685,38 @@ export function SessionPage({
     mutationFn: () => apiClient.stopSession(sessionId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
   });
+  const send = useMutation({
+    mutationFn: () => apiClient.sendMessage(sessionId, messageDraft.trim()),
+    onSuccess: async () => {
+      setMessageDraft('');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
+        queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
+      ]);
+    },
+  });
   const resolve = useMutation({
     mutationFn: ({ approvalId, resolution }: { approvalId: string; resolution: unknown }) =>
       apiClient.resolveApproval(approvalId, resolution),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['approvals', sessionId] }),
+        queryClient.invalidateQueries({ queryKey: ['action-required'] }),
+      ]);
+    },
+  });
+  const allowAll = useMutation({
+    mutationFn: async (approvalIds: string[]) => {
+      const results = await Promise.allSettled(
+        approvalIds.map((approvalId) =>
+          apiClient.resolveApproval(approvalId, { kind: 'permission', decision: 'once' }),
+        ),
+      );
+      return {
+        approved: results.filter((result) => result.status === 'fulfilled').length,
+        failed: results.filter((result) => result.status === 'rejected').length,
+      };
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['approvals', sessionId] }),
@@ -677,6 +771,15 @@ export function SessionPage({
   }, [queryClient, sessionId, taskId]);
 
   const turns = useMemo(() => groupProviderEvents(events.map(toProviderEvent)), [events]);
+  useEffect(() => {
+    if (!context.data) return;
+    const model = [...turns].reverse().find((turn) => turn.model)?.model;
+    onSessionMetadata?.(context.data.session.provider, model);
+  }, [context.data, onSessionMetadata, turns]);
+  const permissionApprovals =
+    approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
+  const decisionApprovals =
+    approvals.data?.filter((approval) => approval.kind === 'decision') ?? [];
 
   useEffect(() => {
     const prompt = awaitingAgentResponse ? expectedPrompt : '';
@@ -716,6 +819,7 @@ export function SessionPage({
     if (turns.length === 0 || !prompt.trim()) return;
     const feed = conversationFeedRef.current;
     if (!feed) return;
+    const scrollContainer = conversationScrollContainer(feed, embedded);
     const normalizedPrompt = prompt.trim().replace(/\s+/g, ' ');
     const matchingTurn = turns.reduce<ConversationTurn | undefined>(
       (lastMatch, turn) =>
@@ -735,24 +839,19 @@ export function SessionPage({
       (element) => element.getAttribute('data-turn-id') === matchingTurn.id,
     );
     if (message) {
-      const top = message.getBoundingClientRect().top - feed.getBoundingClientRect().top;
-      feed.scrollTo({ top: feed.scrollTop + top, behavior: 'auto' });
+      const top = message.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
+      scrollContainer.scrollTo({ top: scrollContainer.scrollTop + top, behavior: 'auto' });
     }
-  }, [awaitingAgentResponse, awaitingSince, expectedPrompt, turns]);
+  }, [awaitingAgentResponse, awaitingSince, embedded, expectedPrompt, turns]);
 
   useEffect(() => {
-    if (turns.length === 0) return;
     const feed = conversationFeedRef.current;
-    if (!feed) return;
+    if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
     const frame = requestAnimationFrame(() => {
-      if (embedded) {
-        feed.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'auto' });
-      } else {
-        feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
-      }
+      scrollConversationToBottom(feed, embedded);
     });
     return () => cancelAnimationFrame(frame);
-  }, [embedded, turns]);
+  }, [approvals.data, awaitingAgentResponse, embedded, turns]);
 
   if (context.isPending)
     return (
@@ -770,6 +869,8 @@ export function SessionPage({
     );
   const isRunning =
     context.data.execution.status === 'running' || context.data.execution.status === 'starting';
+  const currentModel =
+    [...turns].reverse().find((turn) => turn.model)?.model ?? context.data.session.provider;
   return (
     <main className={`page-shell session-shell${embedded ? ' embedded-session' : ''}`}>
       {!embedded && (
@@ -817,20 +918,7 @@ export function SessionPage({
               </button>
             )}
           </div>
-        ) : (
-          isRunning && (
-            <div className="embedded-session-actions">
-              <button
-                className="button button-quiet"
-                type="button"
-                disabled={stop.isPending}
-                onClick={() => stop.mutate()}
-              >
-                <CircleStop size={15} /> Stop
-              </button>
-            </div>
-          )
-        )}
+        ) : null}
         <div className="conversation-feed" aria-live="polite" ref={conversationFeedRef}>
           {turns.every(
             (turn) =>
@@ -858,11 +946,51 @@ export function SessionPage({
               </span>
             </div>
           )}
-          {approvals.data?.map((approval) => (
+          {permissionApprovals.length > 0 && (
+            <section className="approval-group" aria-label="Pending permission requests">
+              <header className="approval-group-heading">
+                <div>
+                  <strong>Permission requests</strong>
+                  <span>{permissionApprovals.length} pending</span>
+                </div>
+                <button
+                  className="button button-primary"
+                  type="button"
+                  disabled={resolve.isPending || allowAll.isPending}
+                  onClick={() =>
+                    allowAll.mutate(permissionApprovals.map((approval) => approval.id))
+                  }
+                >
+                  {allowAll.isPending ? 'Allowing…' : `Allow all (${permissionApprovals.length})`}
+                </button>
+              </header>
+              <p className="approval-group-hint">
+                Allows only these pending requests once. It does not change the persistent
+                permission policy.
+              </p>
+              {permissionApprovals.map((approval) => (
+                <ApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  pending={resolve.isPending || allowAll.isPending}
+                  onResolve={(resolution) =>
+                    resolve.mutate({ approvalId: approval.id, resolution })
+                  }
+                />
+              ))}
+              {allowAll.isSuccess && allowAll.data.failed > 0 && (
+                <p className="error-text">
+                  Allowed {allowAll.data.approved}; {allowAll.data.failed} request(s) failed.
+                  Pending requests have been refreshed.
+                </p>
+              )}
+            </section>
+          )}
+          {decisionApprovals.map((approval) => (
             <ApprovalCard
               key={approval.id}
               approval={approval}
-              pending={resolve.isPending}
+              pending={resolve.isPending || allowAll.isPending}
               onResolve={(resolution) => resolve.mutate({ approvalId: approval.id, resolution })}
             />
           ))}
@@ -870,6 +998,58 @@ export function SessionPage({
             <p className="error-text">Approval failed: {resolve.error.message}</p>
           )}
         </div>
+        {embedded && allowMessage && (
+          <form
+            className="embedded-session-composer task-composer task-action-bar"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (messageDraft.trim() && !send.isPending) send.mutate();
+            }}
+          >
+            <textarea
+              id={`session-message-${sessionId}`}
+              aria-label="Message the agent"
+              rows={1}
+              value={messageDraft}
+              onChange={(event) => setMessageDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  if (messageDraft.trim() && !send.isPending) send.mutate();
+                }
+              }}
+              placeholder="Steer the agent or add context…"
+              disabled={send.isPending || !isRunning}
+            />
+            <div className="embedded-session-composer-actions task-composer-toolbar">
+              <span className="task-composer-context" title={`Current model · ${currentModel}`}>
+                {currentModel}
+              </span>
+              {isRunning && (
+                <button
+                  className="button button-quiet button-compact"
+                  type="button"
+                  disabled={stop.isPending}
+                  onClick={() => stop.mutate()}
+                >
+                  <CircleStop size={15} /> {stop.isPending ? 'Stopping…' : 'Stop'}
+                </button>
+              )}
+              <button
+                className="button button-primary button-compact"
+                type="submit"
+                aria-label="Send message"
+                title="Send message (Enter)"
+                disabled={!messageDraft.trim() || send.isPending || !isRunning}
+              >
+                {send.isPending ? '…' : <ArrowUp size={16} />}
+              </button>
+            </div>
+            {send.isError && (
+              <p className="error-text">Could not send message: {send.error.message}</p>
+            )}
+          </form>
+        )}
       </section>
     </main>
   );

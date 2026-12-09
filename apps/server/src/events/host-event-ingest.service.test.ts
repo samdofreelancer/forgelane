@@ -273,7 +273,7 @@ describe('HostEventIngestService', () => {
     expect(result).toMatchObject({ accepted: true, duplicate: true, cursor: 9 });
   });
 
-  it('ignores provider sessions not registered by ForgeLane', async () => {
+  it('acknowledges and ignores provider sessions not registered by ForgeLane', async () => {
     const dependencies = setup();
     dependencies.sessions.getByProviderSessionId.mockResolvedValue(null);
     const service = new HostEventIngestService(dependencies);
@@ -288,7 +288,7 @@ describe('HostEventIngestService', () => {
         payload: {},
         occurredAt: 1_797_000_001,
       }),
-    ).resolves.toMatchObject({ accepted: false, reason: 'session_not_found' });
+    ).resolves.toEqual({ accepted: true, duplicate: false, ignored: true });
     expect(dependencies.events.append).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const createProjectSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    workspaceId: z.string().min(1).nullable().optional(),
+    workspaceId: z.string().trim().min(1),
   })
   .strict();
 

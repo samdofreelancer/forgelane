@@ -10,18 +10,21 @@ The recommended Windows development topology keeps the Agent Host on the Windows
    docker compose up -d postgres
    ```
 
-2. Start the Server, Agent Host, and Web app from the repository root in separate terminals:
+2. Start the Server, Agent Host, and Web app from the repository root with the shared launcher:
 
    ```powershell
-   bun run --filter @forgelane/server dev
-   bun run --filter @forgelane/host dev
-   bun run --filter @forgelane/web dev
+   bun run dev:stack
    ```
 
-3. Configure the local processes with the values below. Keep tokens in the local `.env` file or process environment; never put them in the Web bundle.
+   The launcher reads `.env.local`, creates `FORGELANE_HOST_TOKEN` once if missing, and passes that exact value to both Server and Host. It starts both services, waits for their health checks, and reuses an already-running Web dev server. Use `bun run dev:stack -- -Restart` to restart only the Server and Host listeners before launching them again.
+
+   The launcher also waits up to 90 seconds for the PostgreSQL host/port in `DATABASE_URL` to accept TCP connections. This is intentional: Windows starts WSL/Docker asynchronously at logon. The native Agent Host uses `opencode service status` and starts the OpenCode service itself if it is not already running.
+
+3. Configure local-only values in `.env.local` (this file is git-ignored). At minimum, set `DATABASE_URL`; do not put secrets in source files or the Web bundle.
 
    | Variable | Local value |
    | --- | --- |
+   | `FORGELANE_HOST_TOKEN` | Generated and persisted by `scripts/dev.ps1`; do not rotate per launch |
    | `FORGELANE_SERVER_BIND` | `127.0.0.1` |
    | `FORGELANE_HOST_BIND` | `127.0.0.1` |
    | `PORT` (Server) | `3001` |

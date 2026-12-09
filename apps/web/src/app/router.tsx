@@ -5,7 +5,6 @@ import { ProjectListPage } from '../features/projects/project-list';
 import { SettingsPage } from '../features/settings/settings-page';
 import { TaskDetailPage } from '../features/tasks/task-detail-page';
 import { AppShell } from './app-shell';
-import { AuthGate } from './auth-gate';
 
 const SessionPage = lazy(() =>
   import('../features/conversation/session-page').then((module) => ({
@@ -15,11 +14,9 @@ const SessionPage = lazy(() =>
 
 const rootRoute = createRootRoute({
   component: () => (
-    <AuthGate>
-      <AppShell>
-        <Outlet />
-      </AppShell>
-    </AuthGate>
+    <AppShell>
+      <Outlet />
+    </AppShell>
   ),
 });
 const homeRoute = createRoute({

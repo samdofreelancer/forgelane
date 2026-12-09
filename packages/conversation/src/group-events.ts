@@ -59,8 +59,10 @@ interface RawInfo {
 
 function modelLabel(value: unknown): string | undefined {
   const model = record(value);
-  const modelId = stringValue(model['modelID']) ?? stringValue(model['id']);
-  const providerId = stringValue(model['providerID']) ?? stringValue(model['providerId']);
+  const modelId =
+    stringValue(Reflect.get(model, 'modelID')) ?? stringValue(Reflect.get(model, 'id'));
+  const providerId =
+    stringValue(Reflect.get(model, 'providerID')) ?? stringValue(Reflect.get(model, 'providerId'));
   if (!modelId) return undefined;
   return providerId ? `${providerId} · ${modelId}` : modelId;
 }

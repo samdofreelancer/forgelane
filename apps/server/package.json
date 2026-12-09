@@ -9,7 +9,6 @@
     "dev": "tsx watch src/main.ts"
   },
   "dependencies": {
-    "@fastify/cookie": "11.1.5",
     "@forgelane/contracts": "workspace:*",
     "@forgelane/database": "workspace:*",
     "@forgelane/domain": "workspace:*",

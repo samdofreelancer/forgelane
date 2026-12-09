@@ -21,22 +21,12 @@ import { ReviewService } from './modules/reviews/review.service';
 
 async function start(): Promise<void> {
   const databaseUrl = Reflect.get(process.env, 'DATABASE_URL') as string | undefined;
-  const authToken = Reflect.get(process.env, 'FORGELANE_AUTH_TOKEN') as string | undefined;
   const hostToken = Reflect.get(process.env, 'FORGELANE_HOST_TOKEN') as string | undefined;
-  const tailscaleAllowedUsers = String(
-    Reflect.get(process.env, 'FORGELANE_TAILSCALE_ALLOWED_USERS') ?? '',
-  )
-    .split(',')
-    .map((user) => user.trim().toLowerCase())
-    .filter(Boolean);
   const hostUrl = Reflect.get(process.env, 'FORGELANE_HOST_URL') as string | undefined;
   const port = Number(Reflect.get(process.env, 'PORT') ?? 3001);
   const bindAddress = String(Reflect.get(process.env, 'FORGELANE_SERVER_BIND') ?? '127.0.0.1');
 
   if (!databaseUrl) throw new Error('DATABASE_URL is required');
-  if (!authToken || authToken.length < 32) {
-    throw new Error('FORGELANE_AUTH_TOKEN must be at least 32 characters');
-  }
   if (!hostToken || hostToken.length < 32) {
     throw new Error('FORGELANE_HOST_TOKEN must be at least 32 characters');
   }
@@ -78,8 +68,6 @@ async function start(): Promise<void> {
     tasks,
     events,
     eventBus,
-    auth: new StaticTokenAuthAdapter(authToken),
-    tailscaleAuth: { allowedUsers: tailscaleAllowedUsers },
     hostAuth: new StaticTokenAuthAdapter(hostToken),
     hostEventIngest,
     executionService,

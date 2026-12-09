@@ -19,9 +19,17 @@ export async function registerProjectRoutes(
     const parsed = createProjectSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send(validationError(parsed.error.issues));
 
+    const workspaces = await dependencies.executionService.listWorkspaces();
+    if (!workspaces.some((workspace) => workspace.workspaceId === parsed.data.workspaceId)) {
+      return reply.code(409).send({
+        error: 'workspace_not_registered',
+        message: 'Select a workspace currently registered with Agent Host',
+      });
+    }
+
     const project = await dependencies.projects.create({
       name: parsed.data.name,
-      workspaceId: parsed.data.workspaceId ?? null,
+      workspaceId: parsed.data.workspaceId,
     });
     return reply.code(201).send(projectSchema.parse(project));
   });

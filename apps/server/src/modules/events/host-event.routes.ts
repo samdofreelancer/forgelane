@@ -21,11 +21,6 @@ export async function registerHostEventRoutes(
       return reply.code(400).send({ error: 'validation_error', details: parsed.error.issues });
     }
     const result = await dependencies.hostEventIngest.handle(parsed.data);
-    if (!result.accepted) {
-      return reply
-        .code(result.reason === 'session_not_found' ? 409 : 400)
-        .send({ error: result.reason });
-    }
     return reply.code(202).send(result);
   });
 }
