@@ -23,6 +23,7 @@ describe('HTTP API', () => {
         create: vi.fn(),
         getById: vi.fn().mockResolvedValue(null),
         listByProject: vi.fn().mockResolvedValue([]),
+        updateContent: vi.fn(),
       },
       events: {
         listAfter: vi.fn().mockResolvedValue([]),
@@ -163,6 +164,68 @@ describe('HTTP API', () => {
       projectId: project.id,
       title: 'Implement API',
     });
+  });
+
+  it('updates task description and checklist only through an explicit patch', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Implement API',
+      description: 'Original context',
+      checklist: [],
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    dependencies.tasks.updateContent = vi.fn().mockImplementation(async (_taskId, input) => ({
+      ...task,
+      ...input,
+      updatedAt: new Date('2026-12-09T00:00:00.000Z'),
+    }));
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: {
+        description: 'Approved agent proposal',
+        checklist: [
+          {
+            id: '55555555-5555-4555-8555-555555555555',
+            text: 'Add regression tests',
+            completed: false,
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      description: 'Approved agent proposal',
+      checklist: [{ text: 'Add regression tests', completed: false }],
+    });
+    expect(dependencies.tasks.updateContent).toHaveBeenCalledWith(task.id, {
+      description: 'Approved agent proposal',
+      checklist: [
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          text: 'Add regression tests',
+          completed: false,
+        },
+      ],
+    });
+  });
+
+  it('rejects invalid checklist updates without mutating the task', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/tasks/22222222-2222-4222-8222-222222222222',
+      payload: { checklist: [{ id: 'not-a-uuid', text: '', completed: 'no' }] },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: 'validation_error' });
+    expect(dependencies.tasks.updateContent).not.toHaveBeenCalled();
   });
 
   it('keeps the health endpoint available without authentication', async () => {

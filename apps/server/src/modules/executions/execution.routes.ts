@@ -26,6 +26,14 @@ function sendError(
     return reply.code(error.status).send({ error: error.code, message: error.message });
   }
   if (error instanceof AgentHostError) {
+    if (error.code === 'workspace_not_found') {
+      return reply
+        .code(409)
+        .send({
+          error: 'workspace_not_connected',
+          message: 'This project workspace is no longer registered with Agent Host. Reconnect the workspace to continue.',
+        });
+    }
     return reply.code(502).send({ error: 'agent_host_error', message: error.message });
   }
   return reply.code(500).send({ error: 'internal_error' });

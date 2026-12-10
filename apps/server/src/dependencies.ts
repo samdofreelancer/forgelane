@@ -8,7 +8,7 @@ import type { ReviewService } from './modules/reviews/review.service';
 
 export interface ServerDependencies {
   projects: Pick<ProjectRepository, 'list' | 'create' | 'getById'>;
-  tasks: Pick<TaskRepository, 'create' | 'getById' | 'listByProject'>;
+  tasks: Pick<TaskRepository, 'create' | 'getById' | 'listByProject' | 'updateContent'>;
   events: Pick<EventRepository, 'listAfter'>;
   eventBus: EventBus;
   hostAuth: AuthAdapter;

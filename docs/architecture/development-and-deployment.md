@@ -16,7 +16,15 @@ The recommended Windows development topology keeps the Agent Host on the Windows
    bun run dev:stack
    ```
 
-   The launcher reads `.env.local`, creates `FORGELANE_HOST_TOKEN` once if missing, and passes that exact value to both Server and Host. It starts both services, waits for their health checks, and reuses an already-running Web dev server. Use `bun run dev:stack -- -Restart` to restart only the Server and Host listeners before launching them again.
+   The launcher uses PowerShell 7 (`pwsh`), reads `.env.local`, creates `FORGELANE_HOST_TOKEN` once if missing, and passes that exact value to both Server and Host. It applies pending database migrations before starting application services, waits for Server and Host health checks, then verifies every workspace configured in `FORGELANE_WORKSPACES` is visible through `GET /api/workspaces`. A healthy HTTP process without registered workspaces is not considered a ready stack. It reuses an already-running Web dev server. Use `bun run dev:stack -- -Restart` to restart only the Server and Host listeners before launching them again. Install PowerShell 7 if `pwsh` is not available; Windows PowerShell 5.1 is not supported by this launcher.
+
+   Stop the Server, Agent Host, and Web dev processes started for this checkout with:
+
+   ```powershell
+   bun run dev:stop
+   ```
+
+   The stop script follows each service's process tree and verifies the checkout path before terminating its Bun runner. It leaves unrelated processes occupying the same ports untouched and reports them instead.
 
    The launcher also waits up to 90 seconds for the PostgreSQL host/port in `DATABASE_URL` to accept TCP connections. This is intentional: Windows starts WSL/Docker asynchronously at logon. The native Agent Host uses `opencode service status` and starts the OpenCode service itself if it is not already running.
 
@@ -35,6 +43,8 @@ The recommended Windows development topology keeps the Agent Host on the Windows
    | `DATABASE_URL` | PostgreSQL connection for the Compose `postgres` service |
 
 4. Retrieve the OpenCode service password at runtime with `opencode service get password`. Do not copy it into source files or print it in logs.
+
+5. A Project must reference a workspace currently registered by Agent Host. If a Project Board reports `Workspace disconnected`, its saved workspace ID is not present in the Host's current registry. Re-register the original workspace ID in `FORGELANE_WORKSPACES` (pointing to its actual repository directory) or deliberately migrate that Project to its correct workspace; do not blindly assign all old Projects to `workspace-main`.
 
 ## Containerized Agent Host limitation
 

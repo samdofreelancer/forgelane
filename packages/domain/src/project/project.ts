@@ -1,7 +1,7 @@
 export interface Project {
   id: string;
   name: string;
-  workspaceId: string | null;
+  workspaceId: string;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -12,7 +12,8 @@
   ],
   "scripts": {
     "dev": "bun run --filter @forgelane/web dev",
-    "dev:stack": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev.ps1",
+    "dev:stack": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev.ps1",
+    "dev:stop": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/stop.ps1",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
