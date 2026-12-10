@@ -14,7 +14,7 @@ export const projectParamsSchema = z.object({
 export const projectSchema = z.object({
   id: z.string().uuid(),
   name: z.string(),
-  workspaceId: z.string().nullable(),
+  workspaceId: z.string().min(1),
   createdAt: z.coerce.date(),
   updatedAt: z.coerce.date(),
 });

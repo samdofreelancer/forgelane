@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../../../packages/database/src/client';
@@ -39,7 +40,7 @@ describe('PostgreSQL repositories', () => {
   it('persists and retrieves projects and tasks, including status changes', async () => {
     const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
-    const project = await projects.create({ name: 'ForgeLane', workspaceId: null });
+    const project = await projects.create({ name: 'ForgeLane', workspaceId: 'workspace-main' });
     const created = await tasks.create({ projectId: project.id, title: 'Persist task' });
 
     expect((await projects.getById(project.id))?.name).toBe('ForgeLane');
@@ -54,7 +55,7 @@ describe('PostgreSQL repositories', () => {
   it('deduplicates provider events and replays them in cursor order', async () => {
     const project = await new ProjectRepository(database.db).create({
       name: 'Events',
-      workspaceId: null,
+      workspaceId: 'workspace-main',
     });
     const task = await new TaskRepository(database.db).create({
       projectId: project.id,
@@ -100,7 +101,7 @@ describe('PostgreSQL repositories', () => {
   it('persists approval resolution and makes repeated resolution idempotent', async () => {
     const project = await new ProjectRepository(database.db).create({
       name: 'Approvals',
-      workspaceId: null,
+      workspaceId: 'workspace-main',
     });
     const task = await new TaskRepository(database.db).create({
       projectId: project.id,
@@ -237,5 +238,11 @@ describe('PostgreSQL repositories', () => {
     expect(continued.task.status).toBe('in_progress');
     expect(continued.task.currentExecutionId).toBe(followUp.execution.id);
     expect(continued.execution.status).toBe('running');
+  });
+
+  it('rejects projects without a workspace at the database boundary', async () => {
+    await expect(
+      database.db.execute(sql`INSERT INTO projects (name, workspace_id) VALUES ('Orphan', NULL)`),
+    ).rejects.toThrow();
   });
 });

@@ -27,7 +27,7 @@ describe('project list', () => {
       {
         id: '11111111-1111-4111-8111-111111111111',
         name: 'ForgeLane',
-        workspaceId: null,
+        workspaceId: 'workspace-main',
         createdAt: '2026-12-05T00:00:00.000Z',
         updatedAt: '2026-12-05T00:00:00.000Z',
       },
@@ -82,5 +82,33 @@ describe('project list', () => {
         body: JSON.stringify({ name: 'New Project', workspaceId: 'workspace-main' }),
       }),
     );
+  });
+
+  it('shows a project as disconnected when its workspace is not registered with Agent Host', async () => {
+    const project = {
+      id: '33333333-3333-4333-8333-333333333333',
+      name: 'Legacy project',
+      workspaceId: 'workspace-smoke',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/action-required'))
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url.includes('/api/workspaces'))
+        return Promise.resolve(
+          new Response(JSON.stringify([{ workspaceId: 'workspace-main' }]), { status: 200 }),
+        );
+      if (url === '/api/projects')
+        return Promise.resolve(new Response(JSON.stringify([project]), { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderPage();
+
+    expect(await screen.findByText('Legacy project')).toBeTruthy();
+    expect(await screen.findByText('Workspace disconnected')).toBeTruthy();
   });
 });
