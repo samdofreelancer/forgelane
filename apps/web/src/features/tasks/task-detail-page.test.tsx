@@ -66,6 +66,7 @@ describe('task detail workspace navigation', () => {
   it('provides a board shortcut, recent task links, and a collapsible sidebar', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
     const currentTaskId = '22222222-2222-4222-8222-222222222222';
+    window.localStorage.removeItem(`forgelane:task-pane-width:${currentTaskId}`);
     const recentTaskId = '33333333-3333-4333-8333-333333333333';
     const task = {
       id: currentTaskId,
@@ -159,6 +160,13 @@ describe('task detail workspace navigation', () => {
     expect(document.querySelector('.task-context-scroll')?.textContent).toContain('Execution ·');
     expect(document.querySelector('.task-workspace-grid')).toBeTruthy();
     expect(document.querySelector('.agent-workspace-header')?.textContent).toContain('AI Agent');
+    const workspaceResizeHandle = screen.getByRole('separator', {
+      name: 'Resize Task pane and AI Agent panel',
+    });
+    expect(workspaceResizeHandle.getAttribute('aria-valuenow')).toBe('56');
+    fireEvent.keyDown(workspaceResizeHandle, { key: 'ArrowLeft' });
+    expect(workspaceResizeHandle.getAttribute('aria-valuenow')).toBe('54');
+    expect(window.localStorage.getItem(`forgelane:task-pane-width:${currentTaskId}`)).toBe('54');
     const actionRequiredLink = await screen.findByRole('link', {
       name: /Session waiting for permission/,
     });

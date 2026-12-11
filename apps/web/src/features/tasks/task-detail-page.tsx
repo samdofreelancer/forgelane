@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
+import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -34,6 +35,16 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       return false;
     }
   });
+  const [taskPaneWidth, setTaskPaneWidth] = useState(() => {
+    try {
+      const stored = Number(window.localStorage.getItem(`forgelane:task-pane-width:${taskId}`));
+      return Number.isFinite(stored) && stored >= 30 && stored <= 68 ? stored : 56;
+    } catch {
+      return 56;
+    }
+  });
+  const taskWorkspaceGridRef = useRef<HTMLDivElement>(null);
+  const [isResizingTaskPane, setIsResizingTaskPane] = useState(false);
   const [taskDetailsCollapsed, setTaskDetailsCollapsed] = useState(() => {
     try {
       return window.localStorage.getItem(`forgelane:task-details-collapsed:${taskId}`) !== 'false';
@@ -99,6 +110,18 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       // Storage may be unavailable; retain the in-memory preference for this visit.
     }
   };
+  const updateTaskPaneWidth = (nextWidth: number) => {
+    const gridWidth = taskWorkspaceGridRef.current?.getBoundingClientRect().width ?? 0;
+    const maxWidth = gridWidth > 0 ? Math.min(68, ((gridWidth - 366) / gridWidth) * 100) : 68;
+    setTaskPaneWidth(Math.min(maxWidth, Math.max(30, nextWidth)));
+  };
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(`forgelane:task-pane-width:${taskId}`, String(taskPaneWidth));
+    } catch {
+      // Keep the current split for this visit when storage is unavailable.
+    }
+  }, [taskPaneWidth, taskId]);
   const updateAgentPanelCollapsed = (collapsed: boolean) => {
     setAgentPanelCollapsed(collapsed);
     try {
@@ -323,18 +346,18 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     agentState.activeSubagents > 0
       ? `${agentState.activeSubagents} ${agentState.activeSubagents === 1 ? 'subagent' : 'subagents'} running`
       : agentState.pendingApprovals > 0
-      ? 'Waiting for approval'
-      : isAgentRunning
-        ? 'Thinking · Running tools'
-        : isAgentError
-          ? 'Execution error'
-          : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
-              task.data.status === 'review' ||
-              task.data.status === 'done'
-            ? 'Completed · Ready for review'
-            : task.data.currentExecutionId
-              ? 'Agent idle'
-              : 'Idle · No execution';
+        ? 'Waiting for approval'
+        : isAgentRunning
+          ? 'Thinking · Running tools'
+          : isAgentError
+            ? 'Execution error'
+            : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+                task.data.status === 'review' ||
+                task.data.status === 'done'
+              ? 'Completed · Ready for review'
+              : task.data.currentExecutionId
+                ? 'Agent idle'
+                : 'Idle · No execution';
   return (
     <main className="page-shell task-detail-shell task-workspace-page">
       <nav className="task-mobile-tabs" aria-label="Task workspace panels">
@@ -357,7 +380,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
         </button>
       </nav>
       <div
-        className={`task-workspace-grid${agentPanelCollapsed ? ' agent-collapsed' : ''}${taskPaneCollapsed ? ' task-pane-collapsed' : ''}`}
+        ref={taskWorkspaceGridRef}
+        className={`task-workspace-grid${agentPanelCollapsed ? ' agent-collapsed' : ''}${taskPaneCollapsed ? ' task-pane-collapsed' : ''}${isResizingTaskPane ? ' is-resizing' : ''}`}
+        style={{ '--task-pane-width': `${taskPaneWidth}%` } as CSSProperties}
       >
         <section
           className={`task-context-panel${mobilePanel === 'task' ? ' mobile-active' : ''}`}
@@ -572,6 +597,48 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             )}
           </div>
         </section>
+        <hr
+          className="task-workspace-resize-handle"
+          aria-label="Resize Task pane and AI Agent panel"
+          aria-orientation="vertical"
+          aria-valuemin={30}
+          aria-valuemax={68}
+          aria-valuenow={Math.round(taskPaneWidth)}
+          aria-disabled={taskPaneCollapsed || agentPanelCollapsed}
+          tabIndex={taskPaneCollapsed || agentPanelCollapsed ? -1 : 0}
+          onPointerDown={(event) => {
+            if (taskPaneCollapsed || agentPanelCollapsed || event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setIsResizingTaskPane(true);
+          }}
+          onPointerMove={(event) => {
+            if (!isResizingTaskPane || taskPaneCollapsed || agentPanelCollapsed) return;
+            const bounds = taskWorkspaceGridRef.current?.getBoundingClientRect();
+            if (!bounds?.width) return;
+            updateTaskPaneWidth(((event.clientX - bounds.left) / bounds.width) * 100);
+          }}
+          onPointerUp={(event) => {
+            if (!isResizingTaskPane) return;
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+            setIsResizingTaskPane(false);
+          }}
+          onPointerCancel={() => setIsResizingTaskPane(false)}
+          onKeyDown={(event) => {
+            if (taskPaneCollapsed || agentPanelCollapsed) return;
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              updateTaskPaneWidth(taskPaneWidth + (event.key === 'ArrowRight' ? 2 : -2));
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              updateTaskPaneWidth(30);
+            } else if (event.key === 'End') {
+              event.preventDefault();
+              updateTaskPaneWidth(68);
+            }
+          }}
+        />
         <section
           className={`agent-workspace${agentPanelCollapsed ? ' is-collapsed' : ''}${mobilePanel === 'agent' ? ' mobile-active' : ''}`}
           aria-label="AI Agent workspace"
@@ -902,7 +969,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         type="button"
                         aria-label="Approve"
                         disabled={
-                          approve.isPending || requestChanges.isPending || agentState.activeSubagents > 0
+                          approve.isPending ||
+                          requestChanges.isPending ||
+                          agentState.activeSubagents > 0
                         }
                         onClick={() => approve.mutate()}
                       >
