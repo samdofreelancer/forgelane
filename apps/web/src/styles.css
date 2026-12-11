@@ -596,6 +596,17 @@
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .response-toc summary { color:#9eafa3; }
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-group>.tool-activity { border-color:#2c3a30; }
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part :not(pre)>code { color:#b7dfc3; background:#203128; border-color:#344b3a; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part { color:#d5e0d8; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part h1,
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part h2,
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part h3 { color:#edf4ef; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part blockquote { color:#aebdb2; border-left-color:#557460; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-group>summary>strong { color:#d5e0d8; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-group>summary>span,
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-latest { color:#aebdb2; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-details pre { color:#d2ded5; background:#202e25; border-color:#344b3a; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .tool-activity-details pre strong { color:#aebdb2; }
+:root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-turn-footer { border-color:#34443a; }
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part th,
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .conversation-part td,
 :root[data-theme="dark"] .task-detail-shell .task-conversation-workspace .markdown-table-scroll { border-color:#344b3a; }
