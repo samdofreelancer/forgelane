@@ -13,7 +13,6 @@ export function ProjectListPage() {
   const workspaces = useQuery({
     queryKey: ['workspaces'],
     queryFn: apiClient.listWorkspaces,
-    enabled: isCreating,
   });
   useEffect(() => {
     if (!workspaceId && workspaces.data?.length === 1) {
@@ -180,7 +179,13 @@ export function ProjectListPage() {
                 <span className="project-card-main">
                   <strong>{project.name}</strong>
                   <small>
-                    {project.workspaceId ? 'Workspace connected' : 'Workspace not connected'}
+                    {workspaces.isPending
+                      ? 'Checking workspace…'
+                      : workspaces.isError
+                        ? 'Agent Host unavailable'
+                        : workspaces.data?.some((workspace) => workspace.workspaceId === project.workspaceId)
+                          ? 'Workspace connected'
+                          : 'Workspace disconnected'}
                   </small>
                 </span>
                 <ArrowUpRight className="project-arrow" size={18} />

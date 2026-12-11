@@ -1,4 +1,4 @@
-import type { Task } from '@forgelane/domain';
+import type { Task, TaskChecklistItem } from '@forgelane/domain';
 import { asc, eq } from 'drizzle-orm';
 import type { Database } from '../client';
 import { tasks } from '../schema';
@@ -7,6 +7,12 @@ export interface CreateTaskInput {
   projectId: string;
   title: string;
   description?: string;
+}
+
+export interface UpdateTaskContentInput {
+  title?: string;
+  description?: string | null;
+  checklist?: TaskChecklistItem[];
 }
 
 export class TaskRepository {
@@ -37,6 +43,7 @@ export class TaskRepository {
       .set({
         title: task.title,
         description: task.description ?? null,
+        checklist: task.checklist ?? [],
         status: task.status,
         currentExecutionId: task.currentExecutionId,
         updatedAt: task.updatedAt,
@@ -46,5 +53,19 @@ export class TaskRepository {
 
     if (!saved) throw new Error('Task not found');
     return saved;
+  }
+
+  async updateContent(id: string, input: UpdateTaskContentInput): Promise<Task | null> {
+    const [saved] = await this.db
+      .update(tasks)
+      .set({
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.description === undefined ? {} : { description: input.description }),
+        ...(input.checklist === undefined ? {} : { checklist: input.checklist }),
+        updatedAt: new Date(),
+      })
+      .where(eq(tasks.id, id))
+      .returning();
+    return saved ?? null;
   }
 }

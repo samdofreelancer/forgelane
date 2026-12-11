@@ -7,6 +7,7 @@ import {
 import { z } from 'zod';
 export type Project = z.infer<typeof projectSchema>;
 export type Task = z.infer<typeof taskSchema>;
+export type TaskChecklistItem = Task['checklist'][number];
 export interface ProviderModel {
   id: string;
   providerId: string;
@@ -93,6 +94,17 @@ export const apiClient = {
   },
   async getTask(taskId: string): Promise<Task> {
     return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}`));
+  },
+  async updateTask(
+    taskId: string,
+    input: Partial<Pick<Task, 'title' | 'description' | 'checklist'>>,
+  ): Promise<Task> {
+    return taskSchema.parse(
+      await request<unknown>(`/api/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    );
   },
   async listModels(taskId: string): Promise<ProviderModel[]> {
     return request<ProviderModel[]>(`/api/tasks/${taskId}/models`);

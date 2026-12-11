@@ -14,19 +14,26 @@ ForgeLane is an AI coding task and execution platform. It manages task lifecycle
 
 ## Local development
 
-Requirements: Node.js 22+, Bun 1.4.5, Docker Desktop, and an OpenCode service.
+Requirements: Node.js 22+, Bun 1.4.5, Docker Desktop, PowerShell 7 (`pwsh`), and an OpenCode service.
 
 ~~~powershell
 bun install --frozen-lockfile
 docker compose up -d postgres
+bun run dev:stack
+~~~
+
+The launcher reads `.env.local`, applies migrations, starts Server and Agent Host, verifies workspace registration, and starts the Web dev server. Open `http://localhost:5173`. Stop everything with `bun run dev:stop`.
+
+Run the quality gates separately:
+
+~~~powershell
 bun run typecheck
 bun run lint
 bun run test
 bun run test:integration
-bun run --filter @forgelane/web dev
 ~~~
 
-Run Server and Agent Host in separate terminals after setting the environment described in the development and deployment guide.
+See `docs/architecture/development-and-deployment.md` for the full deployment, backup, recovery, and troubleshooting guide.
 
 ## Container deployment status
 

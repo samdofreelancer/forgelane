@@ -5,7 +5,7 @@ import { projects } from '../schema';
 
 export interface CreateProjectInput {
   name: string;
-  workspaceId: string | null;
+  workspaceId: string;
 }
 
 export class ProjectRepository {

@@ -3,6 +3,7 @@ import {
   projectParamsSchema,
   taskParamsSchema,
   taskSchema,
+  updateTaskSchema,
 } from '@forgelane/contracts';
 import type { FastifyInstance } from 'fastify';
 import type { ServerDependencies } from '../../dependencies';
@@ -51,5 +52,26 @@ export async function registerTaskRoutes(
     const task = await dependencies.tasks.getById(params.data.taskId);
     if (!task) return reply.code(404).send({ error: 'task_not_found' });
     return reply.send(taskSchema.parse(task));
+  });
+
+  app.patch('/api/tasks/:taskId', async (request, reply) => {
+    const params = taskParamsSchema.safeParse(request.params);
+    const body = updateTaskSchema.safeParse(request.body);
+    if (!params.success || !body.success) {
+      return reply.code(400).send({
+        error: 'validation_error',
+        details: [
+          ...(params.success ? [] : params.error.issues),
+          ...(body.success ? [] : body.error.issues),
+        ],
+      });
+    }
+    const updated = await dependencies.tasks.updateContent(params.data.taskId, {
+      ...(body.data.title === undefined ? {} : { title: body.data.title }),
+      ...(body.data.description === undefined ? {} : { description: body.data.description }),
+      ...(body.data.checklist === undefined ? {} : { checklist: body.data.checklist }),
+    });
+    if (!updated) return reply.code(404).send({ error: 'task_not_found' });
+    return reply.send(taskSchema.parse(updated));
   });
 }

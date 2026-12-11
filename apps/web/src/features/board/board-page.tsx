@@ -88,7 +88,7 @@ export function BoardPage({ projectId }: { projectId: string }) {
               const Icon = column.icon;
               return (
                 <section
-                  className="kanban-column"
+                  className={`kanban-column kanban-column-${column.status}`}
                   key={column.status}
                   aria-label={`${column.title} tasks`}
                 >
@@ -101,9 +101,11 @@ export function BoardPage({ projectId }: { projectId: string }) {
                   <div className="task-list">
                     {items.map((task) => (
                       <a className="task-card panel" href={`/tasks/${task.id}`} key={task.id}>
-                        <strong>{task.title}</strong>
-                        {task.description && <p>{task.description}</p>}
-                        <small>#{task.id.slice(0, 8)}</small>
+                        <strong className="task-card-title">{task.title}</strong>
+                        {task.description && (
+                          <p className="task-card-preview">{task.description}</p>
+                        )}
+                        <small className="task-card-id">#{task.id.slice(0, 8)}</small>
                       </a>
                     ))}
                     {items.length === 0 && <p className="column-empty">No tasks yet</p>}

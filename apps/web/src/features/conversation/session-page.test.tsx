@@ -7,14 +7,14 @@ import { ApprovalCard, scrollConversationToBottom, TurnView } from './session-pa
 afterEach(() => cleanup());
 
 describe('conversation auto-scroll', () => {
-  it('scrolls the Task Detail container, not the visible-overflow feed, when embedded', () => {
+  it('scrolls the actual conversation feed in the embedded Task Detail workspace', () => {
     const taskScroll = document.createElement('div');
     taskScroll.className = 'task-session-scroll';
     const feed = document.createElement('div');
     feed.className = 'conversation-feed';
     taskScroll.append(feed);
     document.body.append(taskScroll);
-    Object.defineProperty(taskScroll, 'scrollHeight', { configurable: true, value: 920 });
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 920 });
     const outerScroll = vi.fn();
     const innerScroll = vi.fn();
     taskScroll.scrollTo = outerScroll;
@@ -22,8 +22,8 @@ describe('conversation auto-scroll', () => {
 
     scrollConversationToBottom(feed, true);
 
-    expect(outerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
-    expect(innerScroll).not.toHaveBeenCalled();
+    expect(innerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
+    expect(outerScroll).not.toHaveBeenCalled();
     taskScroll.remove();
   });
 
@@ -66,6 +66,36 @@ describe('TurnView response metadata', () => {
     expect(screen.getByRole('button', { name: 'Copy response' })).toBeTruthy();
     expect(screen.getByText('Total time · 12s')).toBeTruthy();
     expect(screen.getByText('provider · model-x')).toBeTruthy();
+  });
+
+  it('offers explicit apply actions for completed agent proposals', () => {
+    const applyDescription = vi.fn();
+    const applyChecklist = vi.fn();
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+              rawEvents: [],
+            },
+          ],
+        }}
+        onApplyDescription={applyDescription}
+        onApplyChecklist={applyChecklist}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Description' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add 2 to Checklist' }));
+
+    expect(applyDescription).toHaveBeenCalledWith(
+      '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+    );
+    expect(applyChecklist).toHaveBeenCalledWith(['Add API validation', 'Cover it with tests']);
   });
 
   it('shows average output tokens per second only when provider usage is available', () => {
@@ -144,6 +174,58 @@ describe('TurnView response metadata', () => {
     expect(screen.getByText('1 call')).toBeTruthy();
   });
 
+  it('shows concise command and file-target previews on expanded tool rows', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'tool-shell',
+              type: 'tool',
+              toolName: 'Bash',
+              toolState: 'Completed',
+              input: { command: 'bun test --watch=false' },
+            },
+            {
+              id: 'tool-read',
+              type: 'tool',
+              toolName: 'Read',
+              toolState: 'Completed',
+              input: { filePath: 'apps/web/src/main.tsx' },
+            },
+          ] as never,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('bun test --watch=false')).toBeTruthy();
+    expect(screen.getByText('apps/web/src/main.tsx')).toBeTruthy();
+    expect(screen.getAllByText('Completed')).toHaveLength(2);
+  });
+
+  it('adds a copy action to fenced markdown code blocks', () => {
+    const { container } = render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '```bash\nbun run test\n```',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const codeBlock = container.querySelector('.markdown-code-block');
+    expect(codeBlock?.querySelector('pre code')?.textContent?.trimEnd()).toBe('bun run test');
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy();
+  });
+
   it('does not add a redundant Response label inside an assistant turn', () => {
     render(<TurnView turn={turn('completed')} />);
     expect(screen.queryByText('Response')).toBeNull();
@@ -173,6 +255,26 @@ describe('TurnView response metadata', () => {
     expect(document.getElementById('response-assistant-1-overview-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-threat-models-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-checklist-1')).toBeTruthy();
+  });
+
+  it('keeps the response contents outline hidden for short responses', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Overview\n\nIntro.\n\n## Details\n\nMore detail.',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.queryByRole('navigation', { name: 'Response contents' })).toBeNull();
   });
 
   it('renders GFM task-list checkboxes inline, enabled, and clickable through their label', () => {
