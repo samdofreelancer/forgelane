@@ -6,6 +6,7 @@ import {
   EventRepository,
   ExecutionRepository,
   ProjectRepository,
+  ProjectLabelRepository,
   SessionRepository,
   TaskRepository,
 } from '@forgelane/database';
@@ -41,6 +42,7 @@ async function start(): Promise<void> {
   const eventBus = new InMemoryEventBus();
   const projects = new ProjectRepository(db);
   const tasks = new TaskRepository(db);
+  const labels = new ProjectLabelRepository(db);
   const events = new EventRepository(db);
   const executions = new ExecutionRepository(db);
   const sessions = new SessionRepository(db);
@@ -66,6 +68,7 @@ async function start(): Promise<void> {
   const app = await buildServer({
     projects,
     tasks,
+    labels,
     events,
     eventBus,
     hostAuth: new StaticTokenAuthAdapter(hostToken),

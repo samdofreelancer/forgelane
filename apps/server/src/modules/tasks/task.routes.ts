@@ -7,6 +7,7 @@ import {
 } from '@forgelane/contracts';
 import type { FastifyInstance } from 'fastify';
 import type { ServerDependencies } from '../../dependencies';
+import { TaskLabelScopeError } from '@forgelane/database';
 
 function validationError(issues: unknown) {
   return { error: 'validation_error', details: issues };
@@ -66,11 +67,19 @@ export async function registerTaskRoutes(
         ],
       });
     }
-    const updated = await dependencies.tasks.updateContent(params.data.taskId, {
-      ...(body.data.title === undefined ? {} : { title: body.data.title }),
-      ...(body.data.description === undefined ? {} : { description: body.data.description }),
-      ...(body.data.checklist === undefined ? {} : { checklist: body.data.checklist }),
-    });
+    let updated;
+    try {
+      updated = await dependencies.tasks.updateContent(params.data.taskId, {
+        ...(body.data.title === undefined ? {} : { title: body.data.title }),
+        ...(body.data.description === undefined ? {} : { description: body.data.description }),
+        ...(body.data.checklist === undefined ? {} : { checklist: body.data.checklist }),
+        ...(body.data.dueDate === undefined ? {} : { dueDate: body.data.dueDate }),
+        ...(body.data.labelIds === undefined ? {} : { labelIds: body.data.labelIds }),
+      });
+    } catch (error) {
+      if (error instanceof TaskLabelScopeError) return reply.code(400).send({ error: 'invalid_task_labels' });
+      throw error;
+    }
     if (!updated) return reply.code(404).send({ error: 'task_not_found' });
     return reply.send(taskSchema.parse(updated));
   });

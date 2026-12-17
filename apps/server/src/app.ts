@@ -8,12 +8,14 @@ import { registerExecutionRoutes } from './modules/executions/execution.routes';
 import { registerProjectRoutes } from './modules/projects/project.routes';
 import { registerReviewRoutes } from './modules/reviews/review.routes';
 import { registerTaskRoutes } from './modules/tasks/task.routes';
+import { registerProjectLabelRoutes } from './modules/labels/project-label.routes';
 
 export async function buildServer(dependencies: ServerDependencies): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   app.get('/health', async () => ({ status: 'ok' }));
   await registerProjectRoutes(app, dependencies);
   await registerTaskRoutes(app, dependencies);
+  await registerProjectLabelRoutes(app, dependencies);
   await registerExecutionRoutes(app, dependencies);
   await registerApprovalRoutes(app, dependencies);
   await registerReviewRoutes(app, dependencies);

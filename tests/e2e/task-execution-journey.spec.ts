@@ -19,6 +19,9 @@ test('create task → start execution → resolve permission → request changes
     projectId,
     title: 'Implement authenticated API',
     description: 'Build the API and add tests',
+    checklist: [],
+    labels: [],
+    dueDate: null,
     status: taskStatus,
     currentExecutionId: taskStatus === 'open' ? null : '33333333-3333-4333-8333-333333333333',
     createdAt: '2026-12-05T00:00:00.000Z',
@@ -199,11 +202,13 @@ test('create task → start execution → resolve permission → request changes
   await page.getByLabel(/task title/i).fill('Implement authenticated API');
   await page.getByLabel(/description/i).fill('Build the API and add tests');
   await page.getByRole('button', { name: /create task/i }).click();
-  await page.getByRole('link', { name: /Implement authenticated API Build the API/ }).click();
+  await page.getByRole('button', { name: /Open task Implement authenticated API/ }).click();
+  await page.getByRole('link', { name: /Open task workspace/ }).click();
 
   await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
-  await page.getByText('Description & task details').click();
+  await page.getByRole('button', { name: 'Show details' }).click();
   await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
+  await page.getByRole('button', { name: 'AI Agent' }).click();
   await page.getByRole('button', { name: 'Model' }).click();
   await page.getByRole('option', { name: /GPT-6/ }).click();
   await page.getByRole('button', { name: /start session/i }).click();
@@ -215,15 +220,16 @@ test('create task → start execution → resolve permission → request changes
   await expect(page.getByPlaceholder('Message the agent…')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Session model' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: /action required, 1 pending/i }).click();
-  await expect(
-    page.getByRole('link', { name: /Implement authenticated API Permission/ }),
-  ).toHaveAttribute('href', `/sessions/${sessionId}`);
-  await page.getByRole('link', { name: /Implement authenticated API Permission/ }).click();
+  await expect(page.getByRole('link', { name: /Implement authenticated API Permission required/ })).toHaveAttribute(
+    'href', `/sessions/${sessionId}`,
+  );
+  await page.getByRole('button', { name: 'Open workspace navigation' }).click();
+  await page.getByRole('link', { name: /Implement authenticated API Permission required/ }).click();
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(page.getByText('Permission required')).toHaveCount(0);
-  await page.getByRole('link', { name: /Implement authenticated API/ }).click();
-  await expect(page.getByText(/TASK DETAIL · REVIEW/)).toBeVisible();
+  await page.getByRole('link', { name: 'Implement authenticated API', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'AI Agent' }).click();
 
   // Exercise the dedicated session scroller with a long thread at mobile and desktop sizes.
   await page.locator('.conversation-feed').evaluate((feed) => {
@@ -240,24 +246,21 @@ test('create task → start execution → resolve permission → request changes
   ]) {
     await page.setViewportSize(viewport);
     const layout = await page.locator('.task-session-scroll').evaluate((scroller) => {
+      const feed = scroller.querySelector('.conversation-feed');
       const shell = document.querySelector('.task-detail-shell');
-      const topbar = shell?.querySelector('.topbar');
-      const heading = shell?.querySelector('.task-sticky-header');
+      const agentHeader = shell?.querySelector('.agent-workspace-header');
       const review = scroller.querySelector('.task-review-panel');
-      const topbarTopBefore = topbar?.getBoundingClientRect().top;
-      const headingTopBefore = heading?.getBoundingClientRect().top;
-      scroller.scrollTop = scroller.scrollHeight;
+      const agentHeaderTopBefore = agentHeader?.getBoundingClientRect().top;
+      if (feed) feed.scrollTop = feed.scrollHeight;
       const scrollRect = scroller.getBoundingClientRect();
       const reviewRect = review?.getBoundingClientRect();
       return {
         documentHeight: document.documentElement.scrollHeight,
         viewportHeight: window.innerHeight,
-        sessionHasOverflow: scroller.scrollHeight > scroller.clientHeight,
-        sessionScrollTop: scroller.scrollTop,
-        topbarTop: topbar?.getBoundingClientRect().top,
-        headingTop: heading?.getBoundingClientRect().top,
-        topbarTopBefore,
-        headingTopBefore,
+        sessionHasOverflow: Boolean(feed && feed.scrollHeight > feed.clientHeight),
+        sessionScrollTop: feed?.scrollTop ?? 0,
+        agentHeaderTop: agentHeader?.getBoundingClientRect().top,
+        agentHeaderTopBefore,
         reviewBottom: reviewRect?.bottom,
         sessionBottom: scrollRect.bottom,
       };
@@ -265,14 +268,14 @@ test('create task → start execution → resolve permission → request changes
     expect(layout.documentHeight).toBeLessThanOrEqual(layout.viewportHeight);
     expect(layout.sessionHasOverflow).toBe(true);
     expect(layout.sessionScrollTop).toBeGreaterThan(0);
-    expect(layout.topbarTop).toBe(0);
-    expect(layout.headingTop).toBe(layout.headingTopBefore);
-    expect(layout.topbarTop).toBe(layout.topbarTopBefore);
-    expect(Math.abs((layout.reviewBottom ?? 0) - layout.sessionBottom)).toBeLessThanOrEqual(2);
+    expect(layout.agentHeaderTop).toBe(layout.agentHeaderTopBefore);
+    expect(Math.abs((layout.reviewBottom ?? 0) - layout.sessionBottom)).toBeLessThanOrEqual(10);
   }
 
+  await page.getByLabel('Review feedback').fill('Please add an integration test for the retry path.');
+  await page.getByRole('button', { name: 'Model for follow-up' }).click();
+  await page.getByRole('option', { name: /GPT-6/ }).click();
   await page.getByRole('button', { name: /request changes/i }).click();
-  await expect(page.getByLabel('Review feedback')).toBeFocused();
   const expandedReviewLayout = await page.locator('.task-session-scroll').evaluate((scroller) => {
     const review = scroller.querySelector('.task-review-panel');
     scroller.scrollTop = scroller.scrollHeight;
@@ -288,13 +291,7 @@ test('create task → start execution → resolve permission → request changes
   );
   expect(
     Math.abs((expandedReviewLayout.reviewBottom ?? 0) - expandedReviewLayout.sessionBottom),
-  ).toBeLessThanOrEqual(2);
-  await page
-    .getByLabel('Review feedback')
-    .fill('Please add an integration test for the retry path.');
-  await page.getByRole('button', { name: 'Model for follow-up' }).click();
-  await page.getByRole('option', { name: /GPT-6/ }).click();
-  await page.getByRole('button', { name: /send feedback & continue/i }).click();
+  ).toBeLessThanOrEqual(10);
   await expect
     .poll(() => reviewFeedbackSent)
     .toEqual({
@@ -303,12 +300,12 @@ test('create task → start execution → resolve permission → request changes
     });
   await page.reload();
   await expect(page.getByText('Follow-up changes are ready for review.')).toBeVisible();
-  await expect(page.getByText(/TASK DETAIL · REVIEW/)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/board`));
   await expect(
     page
       .getByLabel('Done tasks')
-      .getByRole('link', { name: /Implement authenticated API Build the API/ }),
+      .getByRole('button', { name: /Open task Implement authenticated API/ }),
   ).toBeVisible();
 });

@@ -99,11 +99,12 @@ export class ExecutionRepository {
       if (execution.status !== 'starting') throw new Error('Execution is not starting');
 
       const now = new Date();
+      const domainTask = { ...task, labels: [], dueDate: task.dueDate ?? null };
       const transition =
         task.status === 'open'
-          ? transitionTask(task, { type: 'start_execution', executionId: execution.id }, now)
+          ? transitionTask(domainTask, { type: 'start_execution', executionId: execution.id }, now)
           : task.status === 'review'
-            ? transitionTask(task, { type: 'request_changes', executionId: execution.id }, now)
+            ? transitionTask(domainTask, { type: 'request_changes', executionId: execution.id }, now)
             : null;
       if (!transition) throw new Error('Task is not eligible for a new execution');
       if (!transition.ok) throw new Error(transition.error.message);
@@ -185,7 +186,7 @@ export class ExecutionRepository {
       let updatedTask = task ?? null;
       if (task?.status === 'in_progress' && task.currentExecutionId === execution.id) {
         const transition = transitionTask(
-          task,
+          { ...task, labels: [], dueDate: task.dueDate ?? null },
           { type: outcome === 'completed' ? 'agent_completed' : 'agent_stopped' },
           now,
         );

@@ -10,6 +10,8 @@ function task(status: Task['status'] = 'open'): Task {
     projectId: 'project-1',
     title: 'Implement lifecycle',
     description: null,
+    labels: [],
+    dueDate: null,
     status,
     currentExecutionId: null,
     createdAt: timestamp,
