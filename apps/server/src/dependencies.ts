@@ -1,4 +1,9 @@
-import type { EventRepository, ProjectLabelRepository, ProjectRepository, TaskRepository } from '@forgelane/database';
+import type {
+  EventRepository,
+  ProjectLabelRepository,
+  ProjectRepository,
+  TaskRepository,
+} from '@forgelane/database';
 import type { AuthAdapter } from './auth/auth-adapter';
 import type { EventBus } from './events/event-bus';
 import type { HostEventIngestService } from './events/host-event-ingest.service';

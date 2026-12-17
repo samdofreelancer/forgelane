@@ -75,33 +75,49 @@ export class TaskRepository {
       if (!current) return null;
       if (input.labelIds !== undefined) {
         const uniqueIds = [...new Set(input.labelIds)];
-        const scoped = uniqueIds.length === 0 ? [] : await tx.select({ id: projectLabels.id })
-          .from(projectLabels)
-          .where(and(eq(projectLabels.projectId, current.projectId), inArray(projectLabels.id, uniqueIds)));
+        const scoped =
+          uniqueIds.length === 0
+            ? []
+            : await tx
+                .select({ id: projectLabels.id })
+                .from(projectLabels)
+                .where(
+                  and(
+                    eq(projectLabels.projectId, current.projectId),
+                    inArray(projectLabels.id, uniqueIds),
+                  ),
+                );
         if (scoped.length !== uniqueIds.length) throw new TaskLabelScopeError();
         await tx.delete(taskLabels).where(eq(taskLabels.taskId, id));
         if (uniqueIds.length > 0) {
           await tx.insert(taskLabels).values(uniqueIds.map((labelId) => ({ taskId: id, labelId })));
         }
       }
-      const [saved] = await tx.update(tasks).set({
-        ...(input.title === undefined ? {} : { title: input.title }),
-        ...(input.description === undefined ? {} : { description: input.description }),
-        ...(input.checklist === undefined ? {} : { checklist: input.checklist }),
-        ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
-        updatedAt: new Date(),
-      }).where(eq(tasks.id, id)).returning();
-      return saved ? (await this.attachLabels([saved], tx))[0] ?? null : null;
+      const [saved] = await tx
+        .update(tasks)
+        .set({
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.description === undefined ? {} : { description: input.description }),
+          ...(input.checklist === undefined ? {} : { checklist: input.checklist }),
+          ...(input.dueDate === undefined ? {} : { dueDate: input.dueDate }),
+          updatedAt: new Date(),
+        })
+        .where(eq(tasks.id, id))
+        .returning();
+      return saved ? ((await this.attachLabels([saved], tx))[0] ?? null) : null;
     });
   }
 
   private async attachLabels<T extends (typeof tasks)['$inferSelect']>(
     rows: T[],
     db: Database = this.db,
-  ): Promise<Array<T & { labels: Array<typeof projectLabels.$inferSelect>; dueDate: string | null }>> {
+  ): Promise<
+    Array<T & { labels: Array<typeof projectLabels.$inferSelect>; dueDate: string | null }>
+  > {
     if (rows.length === 0) return [];
     const ids = rows.map((row) => row.id);
-    const associations = await db.select({ taskId: taskLabels.taskId, label: projectLabels })
+    const associations = await db
+      .select({ taskId: taskLabels.taskId, label: projectLabels })
       .from(taskLabels)
       .innerJoin(projectLabels, eq(taskLabels.labelId, projectLabels.id))
       .where(inArray(taskLabels.taskId, ids));
@@ -111,6 +127,10 @@ export class TaskRepository {
       list.push(association.label);
       byTask.set(association.taskId, list);
     }
-    return rows.map((row) => ({ ...row, labels: byTask.get(row.id) ?? [], dueDate: row.dueDate ?? null }));
+    return rows.map((row) => ({
+      ...row,
+      labels: byTask.get(row.id) ?? [],
+      dueDate: row.dueDate ?? null,
+    }));
   }
 }

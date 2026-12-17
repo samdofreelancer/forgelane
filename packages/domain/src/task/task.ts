@@ -1,5 +1,5 @@
-import type { TaskStatus } from './task-status';
 import type { ProjectLabel } from '../project/project-label';
+import type { TaskStatus } from './task-status';
 
 export interface TaskChecklistItem {
   id: string;

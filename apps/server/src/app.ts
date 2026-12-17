@@ -5,10 +5,10 @@ import { registerApprovalRoutes } from './modules/approvals/approval.routes';
 import { registerEventStreamRoutes } from './modules/events/event-stream.routes';
 import { registerHostEventRoutes } from './modules/events/host-event.routes';
 import { registerExecutionRoutes } from './modules/executions/execution.routes';
+import { registerProjectLabelRoutes } from './modules/labels/project-label.routes';
 import { registerProjectRoutes } from './modules/projects/project.routes';
 import { registerReviewRoutes } from './modules/reviews/review.routes';
 import { registerTaskRoutes } from './modules/tasks/task.routes';
-import { registerProjectLabelRoutes } from './modules/labels/project-label.routes';
 
 export async function buildServer(dependencies: ServerDependencies): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });

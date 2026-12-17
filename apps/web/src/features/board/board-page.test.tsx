@@ -109,32 +109,57 @@ describe('kanban board', () => {
     const card = screen.getByRole('button', { name: `Open task ${longTitle}` });
     expect(card).toBeTruthy();
     fireEvent.click(card);
-    expect((await screen.findByRole('link', { name: /open task workspace/i })).getAttribute('href')).toBe(
-      '/tasks/44444444-4444-4444-8444-444444444444',
-    );
+    expect(
+      (await screen.findByRole('link', { name: /open task workspace/i })).getAttribute('href'),
+    ).toBe('/tasks/44444444-4444-4444-8444-444444444444');
   });
 
   it('renders card labels, due-date state and checklist progress and filters visible lane counts', async () => {
-    const label = { id: '55555555-5555-4555-8555-555555555555', projectId: '11111111-1111-4111-8111-111111111111', name: 'Bug', color: '#d94b4b' };
+    const label = {
+      id: '55555555-5555-4555-8555-555555555555',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      name: 'Bug',
+      color: '#d94b4b',
+    };
     const today = new Date();
     today.setDate(today.getDate() + 2);
     const dueDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
     const task = {
-      id: '66666666-6666-4666-8666-666666666666', projectId: label.projectId, title: 'Fix search regression', description: 'Search result count',
-      checklist: [{ id: '77777777-7777-4777-8777-777777777777', text: 'Write test', completed: true }, { id: '88888888-8888-4888-8888-888888888888', text: 'Verify UI', completed: false }],
-      labels: [label], dueDate, status: 'open', currentExecutionId: null,
-      createdAt: '2026-12-05T00:00:00.000Z', updatedAt: '2026-12-05T00:00:00.000Z',
+      id: '66666666-6666-4666-8666-666666666666',
+      projectId: label.projectId,
+      title: 'Fix search regression',
+      description: 'Search result count',
+      checklist: [
+        { id: '77777777-7777-4777-8777-777777777777', text: 'Write test', completed: true },
+        { id: '88888888-8888-4888-8888-888888888888', text: 'Verify UI', completed: false },
+      ],
+      labels: [label],
+      dueDate,
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
     };
-    vi.stubGlobal('fetch', vi.fn().mockImplementation((input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/api/action-required')) return Promise.resolve(new Response('[]', { status: 200 }));
-      if (url.endsWith('/labels')) return Promise.resolve(new Response(JSON.stringify([label]), { status: 200 }));
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
-      if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
-      return Promise.resolve(new Response('[]', { status: 200 }));
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/action-required'))
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url.endsWith('/labels'))
+          return Promise.resolve(new Response(JSON.stringify([label]), { status: 200 }));
+        if (url.endsWith('/tasks'))
+          return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+        if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={label.projectId} /></QueryClientProvider>);
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={label.projectId} />
+      </QueryClientProvider>,
+    );
 
     expect(await screen.findAllByText('Bug')).toHaveLength(2);
     expect(screen.getByText('1/2')).toBeTruthy();

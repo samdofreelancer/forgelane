@@ -1,5 +1,5 @@
-import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -11,8 +11,10 @@ import { ExecutionRepository } from '../../../packages/database/src/repositories
 import { ProjectRepository } from '../../../packages/database/src/repositories/project.repository';
 import { ProjectLabelRepository } from '../../../packages/database/src/repositories/project-label.repository';
 import { SessionRepository } from '../../../packages/database/src/repositories/session.repository';
-import { TaskRepository } from '../../../packages/database/src/repositories/task.repository';
-import { TaskLabelScopeError } from '../../../packages/database/src/repositories/task.repository';
+import {
+  TaskLabelScopeError,
+  TaskRepository,
+} from '../../../packages/database/src/repositories/task.repository';
 import * as schema from '../../../packages/database/src/schema';
 
 describe('PostgreSQL repositories', () => {
@@ -59,25 +61,45 @@ describe('PostgreSQL repositories', () => {
     const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
     const labels = new ProjectLabelRepository(database.db);
-    const project = await projects.create({ name: 'Board metadata', workspaceId: 'workspace-main' });
-    const otherProject = await projects.create({ name: 'Other project', workspaceId: 'workspace-main' });
+    const project = await projects.create({
+      name: 'Board metadata',
+      workspaceId: 'workspace-main',
+    });
+    const otherProject = await projects.create({
+      name: 'Other project',
+      workspaceId: 'workspace-main',
+    });
     const task = await tasks.create({ projectId: project.id, title: 'Board card' });
     const bug = await labels.create({ projectId: project.id, name: 'Bug', color: '#d94b4b' });
     const urgent = await labels.create({ projectId: project.id, name: 'Urgent', color: '#ff9900' });
-    const foreign = await labels.create({ projectId: otherProject.id, name: 'Foreign', color: '#333333' });
+    const foreign = await labels.create({
+      projectId: otherProject.id,
+      name: 'Foreign',
+      color: '#333333',
+    });
 
     const saved = await tasks.updateContent(task.id, {
-      dueDate: '2026-12-24', labelIds: [bug.id, urgent.id],
+      dueDate: '2026-12-24',
+      labelIds: [bug.id, urgent.id],
     });
     expect(saved?.dueDate).toBe('2026-12-24');
     expect(saved?.labels.map((label) => label.name)).toEqual(['Bug', 'Urgent']);
     expect((await tasks.getById(task.id))?.labels).toHaveLength(2);
     expect((await tasks.listByProject(project.id))[0]?.dueDate).toBe('2026-12-24');
 
-    await tasks.save({ ...saved!, status: 'review', updatedAt: new Date() });
-    expect(await tasks.getById(task.id)).toMatchObject({ dueDate: '2026-12-24', labels: [bug, urgent] });
-    await expect(tasks.updateContent(task.id, { labelIds: [foreign.id] })).rejects.toBeInstanceOf(TaskLabelScopeError);
-    expect(await tasks.getById(task.id)).toMatchObject({ dueDate: '2026-12-24', labels: [bug, urgent] });
+    if (!saved) throw new Error('Updated task was not returned');
+    await tasks.save({ ...saved, status: 'review', updatedAt: new Date() });
+    expect(await tasks.getById(task.id)).toMatchObject({
+      dueDate: '2026-12-24',
+      labels: [bug, urgent],
+    });
+    await expect(tasks.updateContent(task.id, { labelIds: [foreign.id] })).rejects.toBeInstanceOf(
+      TaskLabelScopeError,
+    );
+    expect(await tasks.getById(task.id)).toMatchObject({
+      dueDate: '2026-12-24',
+      labels: [bug, urgent],
+    });
 
     expect(await labels.delete(project.id, bug.id)).toBe(true);
     expect(await tasks.getById(task.id)).toMatchObject({ labels: [urgent], title: 'Board card' });
@@ -129,7 +151,10 @@ describe('PostgreSQL repositories', () => {
     expect(first.inserted).toBe(true);
     expect(duplicate.inserted).toBe(false);
     expect(duplicate.event.id).toBe(first.event.id);
-    expect(replay.map((event) => event.providerEventId)).toEqual([input.providerEventId, secondEventId]);
+    expect(replay.map((event) => event.providerEventId)).toEqual([
+      input.providerEventId,
+      secondEventId,
+    ]);
   });
 
   it('persists approval resolution and makes repeated resolution idempotent', async () => {

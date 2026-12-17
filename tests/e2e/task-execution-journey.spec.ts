@@ -220,15 +220,17 @@ test('create task → start execution → resolve permission → request changes
   await expect(page.getByPlaceholder('Message the agent…')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Session model' })).toHaveCount(0);
 
-  await expect(page.getByRole('link', { name: /Implement authenticated API Permission required/ })).toHaveAttribute(
-    'href', `/sessions/${sessionId}`,
-  );
+  await expect(
+    page.getByRole('link', { name: /Implement authenticated API Permission required/ }),
+  ).toHaveAttribute('href', `/sessions/${sessionId}`);
   await page.getByRole('button', { name: 'Open workspace navigation' }).click();
   await page.getByRole('link', { name: /Implement authenticated API Permission required/ }).click();
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(page.getByText('Permission required')).toHaveCount(0);
   await page.getByRole('link', { name: 'Implement authenticated API', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'AI Agent' }).click();
 
   // Exercise the dedicated session scroller with a long thread at mobile and desktop sizes.
@@ -272,7 +274,9 @@ test('create task → start execution → resolve permission → request changes
     expect(Math.abs((layout.reviewBottom ?? 0) - layout.sessionBottom)).toBeLessThanOrEqual(10);
   }
 
-  await page.getByLabel('Review feedback').fill('Please add an integration test for the retry path.');
+  await page
+    .getByLabel('Review feedback')
+    .fill('Please add an integration test for the retry path.');
   await page.getByRole('button', { name: 'Model for follow-up' }).click();
   await page.getByRole('option', { name: /GPT-6/ }).click();
   await page.getByRole('button', { name: /request changes/i }).click();
@@ -300,7 +304,9 @@ test('create task → start execution → resolve permission → request changes
     });
   await page.reload();
   await expect(page.getByText('Follow-up changes are ready for review.')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Task and context' }).getByText('REVIEW', { exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Approve' }).click();
   await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/board`));
   await expect(

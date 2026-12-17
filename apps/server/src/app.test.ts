@@ -236,16 +236,29 @@ describe('HTTP API', () => {
 
   it('lists and creates project-scoped labels after validating the project', async () => {
     const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ForgeLane' };
-    const label = { id: '55555555-5555-4555-8555-555555555555', projectId: project.id, name: 'Bug', color: '#d94b4b' };
+    const label = {
+      id: '55555555-5555-4555-8555-555555555555',
+      projectId: project.id,
+      name: 'Bug',
+      color: '#d94b4b',
+    };
     vi.mocked(dependencies.projects.getById).mockResolvedValue(project as never);
     vi.mocked(dependencies.labels.create).mockResolvedValue(label);
     vi.mocked(dependencies.labels.listByProject).mockResolvedValue([label]);
 
-    const created = await app.inject({ method: 'POST', url: `/api/projects/${project.id}/labels`, payload: { name: ' Bug ', color: '#d94b4b' } });
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/labels`,
+      payload: { name: ' Bug ', color: '#d94b4b' },
+    });
     const listed = await app.inject({ method: 'GET', url: `/api/projects/${project.id}/labels` });
     expect(created.statusCode).toBe(201);
     expect(created.json()).toEqual(label);
-    expect(dependencies.labels.create).toHaveBeenCalledWith({ projectId: project.id, name: 'Bug', color: '#d94b4b' });
+    expect(dependencies.labels.create).toHaveBeenCalledWith({
+      projectId: project.id,
+      name: 'Bug',
+      color: '#d94b4b',
+    });
     expect(listed.statusCode).toBe(200);
     expect(listed.json()).toEqual([label]);
   });
@@ -257,29 +270,56 @@ describe('HTTP API', () => {
     vi.mocked(dependencies.projects.getById).mockResolvedValue({ id: projectId } as never);
     vi.mocked(dependencies.labels.update).mockResolvedValue(label);
     vi.mocked(dependencies.labels.delete).mockResolvedValue(true);
-    const updated = await app.inject({ method: 'PATCH', url: `/api/projects/${projectId}/labels/${labelId}`, payload: { name: 'Urgent', color: '#ff9900' } });
-    const deleted = await app.inject({ method: 'DELETE', url: `/api/projects/${projectId}/labels/${labelId}` });
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${projectId}/labels/${labelId}`,
+      payload: { name: 'Urgent', color: '#ff9900' },
+    });
+    const deleted = await app.inject({
+      method: 'DELETE',
+      url: `/api/projects/${projectId}/labels/${labelId}`,
+    });
     expect(updated.statusCode).toBe(200);
-    expect(dependencies.labels.update).toHaveBeenCalledWith(projectId, labelId, { name: 'Urgent', color: '#ff9900' });
+    expect(dependencies.labels.update).toHaveBeenCalledWith(projectId, labelId, {
+      name: 'Urgent',
+      color: '#ff9900',
+    });
     expect(deleted.statusCode).toBe(204);
     expect(dependencies.labels.delete).toHaveBeenCalledWith(projectId, labelId);
   });
 
   it('persists due-date and label metadata through task PATCH and rejects impossible dates', async () => {
     const task = {
-      id: '22222222-2222-4222-8222-222222222222', projectId: '11111111-1111-4111-8111-111111111111',
-      title: 'Implement API', description: null, checklist: [], labels: [], dueDate: '2026-12-24',
-      status: 'open', currentExecutionId: null, createdAt: new Date(), updatedAt: new Date(),
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Implement API',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: '2026-12-24',
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
     };
     vi.mocked(dependencies.tasks.updateContent).mockResolvedValue(task as never);
-    const updated = await app.inject({ method: 'PATCH', url: `/api/tasks/${task.id}`, payload: { dueDate: '2026-12-24', labelIds: ['55555555-5555-4555-8555-555555555555'] } });
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: '2026-12-24', labelIds: ['55555555-5555-4555-8555-555555555555'] },
+    });
     expect(updated.statusCode).toBe(200);
     expect(updated.json()).toMatchObject({ dueDate: '2026-12-24', labels: [] });
     expect(dependencies.tasks.updateContent).toHaveBeenCalledWith(task.id, {
-      dueDate: '2026-12-24', labelIds: ['55555555-5555-4555-8555-555555555555'],
+      dueDate: '2026-12-24',
+      labelIds: ['55555555-5555-4555-8555-555555555555'],
     });
 
-    const invalid = await app.inject({ method: 'PATCH', url: `/api/tasks/${task.id}`, payload: { dueDate: '2026-02-30' } });
+    const invalid = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: '2026-02-30' },
+    });
     expect(invalid.statusCode).toBe(400);
     expect(dependencies.tasks.updateContent).toHaveBeenCalledOnce();
   });

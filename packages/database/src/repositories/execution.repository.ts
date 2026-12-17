@@ -104,7 +104,11 @@ export class ExecutionRepository {
         task.status === 'open'
           ? transitionTask(domainTask, { type: 'start_execution', executionId: execution.id }, now)
           : task.status === 'review'
-            ? transitionTask(domainTask, { type: 'request_changes', executionId: execution.id }, now)
+            ? transitionTask(
+                domainTask,
+                { type: 'request_changes', executionId: execution.id },
+                now,
+              )
             : null;
       if (!transition) throw new Error('Task is not eligible for a new execution');
       if (!transition.ok) throw new Error(transition.error.message);

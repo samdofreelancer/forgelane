@@ -5,8 +5,8 @@ import {
   createDatabase,
   EventRepository,
   ExecutionRepository,
-  ProjectRepository,
   ProjectLabelRepository,
+  ProjectRepository,
   SessionRepository,
   TaskRepository,
 } from '@forgelane/database';

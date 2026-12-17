@@ -29,11 +29,17 @@ export function getDueDateState(dueDate: string | null, today: string): DueDateS
 export function filterBoardTasks(tasks: Task[], filters: BoardFilters, today: string): Task[] {
   const query = filters.search.trim().toLocaleLowerCase();
   return tasks.filter((task) => {
-    if (query && !`${task.title}\n${task.description ?? ''}`.toLocaleLowerCase().includes(query)) return false;
+    if (query && !`${task.title}\n${task.description ?? ''}`.toLocaleLowerCase().includes(query))
+      return false;
     if (filters.labelIds.length > 0) {
       const taskLabelIds = new Set(task.labels.map((label) => label.id));
       const matches = filters.labelIds.map((id) => taskLabelIds.has(id));
-      if (filters.labelMatch === 'all' ? matches.some((match) => !match) : matches.every((match) => !match)) return false;
+      if (
+        filters.labelMatch === 'all'
+          ? matches.some((match) => !match)
+          : matches.every((match) => !match)
+      )
+        return false;
     }
     const dueState = getDueDateState(task.dueDate, today);
     if (filters.dueDate === 'overdue' && dueState !== 'overdue') return false;
@@ -47,10 +53,11 @@ export function sortBoardTasks(tasks: Task[], sort: BoardSort): Task[] {
   const result = [...tasks];
   if (sort === 'title') result.sort((a, b) => a.title.localeCompare(b.title));
   if (sort === 'updated') result.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
-  if (sort === 'due-date') result.sort((a, b) => {
-    if (!a.dueDate) return b.dueDate ? 1 : 0;
-    if (!b.dueDate) return -1;
-    return a.dueDate.localeCompare(b.dueDate);
-  });
+  if (sort === 'due-date')
+    result.sort((a, b) => {
+      if (!a.dueDate) return b.dueDate ? 1 : 0;
+      if (!b.dueDate) return -1;
+      return a.dueDate.localeCompare(b.dueDate);
+    });
   return result;
 }

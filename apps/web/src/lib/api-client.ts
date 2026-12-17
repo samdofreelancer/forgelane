@@ -1,8 +1,8 @@
 import {
   createProjectSchema,
   createTaskSchema,
-  projectSchema,
   projectLabelSchema,
+  projectSchema,
   taskSchema,
 } from '@forgelane/contracts';
 import { z } from 'zod';
@@ -99,7 +99,9 @@ export const apiClient = {
   },
   async updateTask(
     taskId: string,
-    input: Partial<Pick<Task, 'title' | 'description' | 'checklist' | 'dueDate'>> & { labelIds?: string[] },
+    input: Partial<Pick<Task, 'title' | 'description' | 'checklist' | 'dueDate'>> & {
+      labelIds?: string[];
+    },
   ): Promise<Task> {
     return taskSchema.parse(
       await request<unknown>(`/api/tasks/${taskId}`, {
@@ -109,17 +111,32 @@ export const apiClient = {
     );
   },
   async listProjectLabels(projectId: string): Promise<ProjectLabel[]> {
-    return z.array(projectLabelSchema).parse(await request<unknown>(`/api/projects/${projectId}/labels`));
+    return z
+      .array(projectLabelSchema)
+      .parse(await request<unknown>(`/api/projects/${projectId}/labels`));
   },
-  async createProjectLabel(projectId: string, input: { name: string; color: string }): Promise<ProjectLabel> {
-    return projectLabelSchema.parse(await request<unknown>(`/api/projects/${projectId}/labels`, {
-      method: 'POST', body: JSON.stringify(input),
-    }));
+  async createProjectLabel(
+    projectId: string,
+    input: { name: string; color: string },
+  ): Promise<ProjectLabel> {
+    return projectLabelSchema.parse(
+      await request<unknown>(`/api/projects/${projectId}/labels`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    );
   },
-  async updateProjectLabel(projectId: string, labelId: string, input: { name?: string; color?: string }): Promise<ProjectLabel> {
-    return projectLabelSchema.parse(await request<unknown>(`/api/projects/${projectId}/labels/${labelId}`, {
-      method: 'PATCH', body: JSON.stringify(input),
-    }));
+  async updateProjectLabel(
+    projectId: string,
+    labelId: string,
+    input: { name?: string; color?: string },
+  ): Promise<ProjectLabel> {
+    return projectLabelSchema.parse(
+      await request<unknown>(`/api/projects/${projectId}/labels/${labelId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    );
   },
   async deleteProjectLabel(projectId: string, labelId: string): Promise<void> {
     await request<void>(`/api/projects/${projectId}/labels/${labelId}`, { method: 'DELETE' });

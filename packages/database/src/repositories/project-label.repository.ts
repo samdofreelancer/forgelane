@@ -1,5 +1,5 @@
 import type { ProjectLabel } from '@forgelane/domain';
-import { asc, and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '../client';
 import { projectLabels } from '../schema';
 
@@ -14,7 +14,9 @@ export class ProjectLabelRepository {
   constructor(private readonly db: Database) {}
 
   async listByProject(projectId: string): Promise<ProjectLabel[]> {
-    return this.db.select().from(projectLabels)
+    return this.db
+      .select()
+      .from(projectLabels)
       .where(eq(projectLabels.projectId, projectId))
       .orderBy(asc(projectLabels.name), asc(projectLabels.id));
   }
@@ -30,9 +32,15 @@ export class ProjectLabelRepository {
     }
   }
 
-  async update(projectId: string, labelId: string, input: { name?: string; color?: string }): Promise<ProjectLabel | null> {
+  async update(
+    projectId: string,
+    labelId: string,
+    input: { name?: string; color?: string },
+  ): Promise<ProjectLabel | null> {
     try {
-      const [label] = await this.db.update(projectLabels).set(input)
+      const [label] = await this.db
+        .update(projectLabels)
+        .set(input)
         .where(and(eq(projectLabels.projectId, projectId), eq(projectLabels.id, labelId)))
         .returning();
       return label ?? null;
@@ -43,7 +51,8 @@ export class ProjectLabelRepository {
   }
 
   async delete(projectId: string, labelId: string): Promise<boolean> {
-    const deleted = await this.db.delete(projectLabels)
+    const deleted = await this.db
+      .delete(projectLabels)
       .where(and(eq(projectLabels.projectId, projectId), eq(projectLabels.id, labelId)))
       .returning({ id: projectLabels.id });
     return deleted.length > 0;

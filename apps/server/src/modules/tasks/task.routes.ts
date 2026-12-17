@@ -5,9 +5,9 @@ import {
   taskSchema,
   updateTaskSchema,
 } from '@forgelane/contracts';
+import { TaskLabelScopeError } from '@forgelane/database';
 import type { FastifyInstance } from 'fastify';
 import type { ServerDependencies } from '../../dependencies';
-import { TaskLabelScopeError } from '@forgelane/database';
 
 function validationError(issues: unknown) {
   return { error: 'validation_error', details: issues };
@@ -67,7 +67,7 @@ export async function registerTaskRoutes(
         ],
       });
     }
-    let updated;
+    let updated: Awaited<ReturnType<ServerDependencies['tasks']['updateContent']>>;
     try {
       updated = await dependencies.tasks.updateContent(params.data.taskId, {
         ...(body.data.title === undefined ? {} : { title: body.data.title }),
@@ -77,7 +77,8 @@ export async function registerTaskRoutes(
         ...(body.data.labelIds === undefined ? {} : { labelIds: body.data.labelIds }),
       });
     } catch (error) {
-      if (error instanceof TaskLabelScopeError) return reply.code(400).send({ error: 'invalid_task_labels' });
+      if (error instanceof TaskLabelScopeError)
+        return reply.code(400).send({ error: 'invalid_task_labels' });
       throw error;
     }
     if (!updated) return reply.code(404).send({ error: 'task_not_found' });
