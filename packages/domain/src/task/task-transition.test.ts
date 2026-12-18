@@ -64,7 +64,7 @@ describe('task lifecycle', () => {
 
   it('can move an active task into Monitoring for an external wait', () => {
     const active = { ...task('in_progress'), currentExecutionId: 'execution-1' };
-    const result = transitionTask(active, { type: 'set_monitoring' });
+    const result = transitionTask(active, { type: 'manual_move', targetStatus: 'monitoring' });
 
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.status).toBe('monitoring');
@@ -85,11 +85,41 @@ describe('task lifecycle', () => {
     expect(input).toEqual(before);
   });
 
-  it('returns a monitored task to Review when the external wait completes', () => {
-    const monitored = { ...task('monitoring'), currentExecutionId: 'execution-1' };
-    const result = transitionTask(monitored, { type: 'monitoring_completed' });
+  it('reopens a Done task into Open and clears the previous execution', () => {
+    const completed = { ...task('done'), currentExecutionId: 'old-execution' };
+    const result = transitionTask(completed, { type: 'reopen_task' });
 
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.value.status).toBe('review');
+    if (result.ok) {
+      expect(result.value.status).toBe('open');
+      expect(result.value.currentExecutionId).toBeNull();
+    }
+  });
+
+  it.each([
+    ['open', 'done'],
+    ['in_progress', 'review'],
+    ['in_progress', 'monitoring'],
+    ['review', 'in_progress'],
+    ['review', 'monitoring'],
+    ['monitoring', 'in_progress'],
+    ['monitoring', 'done'],
+  ] as const)('allows the manual workflow transition %s -> %s', (from, to) => {
+    const result = transitionTask(task(from), { type: 'manual_move', targetStatus: to });
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.status).toBe(to);
+  });
+
+  it.each([
+    ['open', 'review'],
+    ['in_progress', 'done'],
+    ['review', 'open'],
+    ['monitoring', 'review'],
+    ['done', 'in_progress'],
+  ] as const)('rejects a manual workflow transition outside the matrix: %s -> %s', (from, to) => {
+    const result = transitionTask(task(from), { type: 'manual_move', targetStatus: to });
+
+    expect(result.ok).toBe(false);
   });
 });

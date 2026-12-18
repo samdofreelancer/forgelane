@@ -1,5 +1,6 @@
 import { Check, ExternalLink, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   apiClient,
   type ProjectLabel,
@@ -99,9 +100,12 @@ export function TaskDetailsDrawer({
     }
   }
 
-  return (
+  const content = (
+    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop click closes the modal; dialog content is a separate accessible region.
     <div
-      className={variant === 'modal' ? 'modal-backdrop task-details-modal-backdrop' : 'task-drawer-backdrop'}
+      className={
+        variant === 'modal' ? 'modal-backdrop task-details-modal-backdrop' : 'task-drawer-backdrop'
+      }
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !saving) onClose();
@@ -148,12 +152,35 @@ export function TaskDetailsDrawer({
             maxLength={20000}
           />
           <label htmlFor="drawer-task-due-date">Due date</label>
-          <input
-            id="drawer-task-due-date"
-            type="date"
-            value={dueDate}
-            onChange={(event) => setDueDate(event.target.value)}
-          />
+          <div className="task-drawer-due-date-control">
+            <input
+              id="drawer-task-due-date"
+              type="date"
+              value={dueDate}
+              onChange={(event) => setDueDate(event.target.value)}
+            />
+            {dueDate ? (
+              <button
+                type="button"
+                className="button button-quiet task-drawer-clear-due-date"
+                onClick={() => setDueDate('')}
+                disabled={saving}
+              >
+                Clear date
+              </button>
+            ) : (
+              <span className="task-drawer-due-date-empty">No due date set</span>
+            )}
+          </div>
+          {dueDate && (
+            <p className="task-drawer-due-date-preview">
+              Due{' '}
+              {new Date(`${dueDate}T00:00:00`).toLocaleDateString(undefined, {
+                month: 'short',
+                day: 'numeric',
+              })}
+            </p>
+          )}
           <fieldset className="task-drawer-fieldset">
             <legend>Labels</legend>
             {labels.length === 0 && (
@@ -249,7 +276,12 @@ export function TaskDetailsDrawer({
             <a href={`/tasks/${task.id}`} className="task-drawer-open-link">
               Open task workspace <ExternalLink size={13} />
             </a>
-            <button type="button" className="button button-quiet" onClick={onClose} disabled={saving}>
+            <button
+              type="button"
+              className="button button-quiet"
+              onClick={onClose}
+              disabled={saving}
+            >
               Cancel
             </button>
             <button
@@ -270,4 +302,6 @@ export function TaskDetailsDrawer({
       </aside>
     </div>
   );
+
+  return variant === 'modal' ? createPortal(content, document.body) : content;
 }

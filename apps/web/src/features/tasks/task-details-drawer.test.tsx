@@ -67,6 +67,31 @@ describe('task details drawer', () => {
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Updated title' }));
   });
 
+  it('clears an existing due date and persists null through the task update API', async () => {
+    const taskWithDueDate = { ...task, dueDate: '2026-12-25' };
+    const updated = { ...taskWithDueDate, dueDate: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(updated), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onSaved = vi.fn();
+    render(
+      <TaskDetailsDrawer task={taskWithDueDate} labels={[]} onClose={vi.fn()} onSaved={onSaved} />,
+    );
+
+    expect((screen.getByLabelText('Due date') as HTMLInputElement).value).toBe('2026-12-25');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear date' }));
+    expect((screen.getByLabelText('Due date') as HTMLInputElement).value).toBe('');
+    expect(screen.getByText('No due date set')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ dueDate: null })),
+    );
+    const requestOptions = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(JSON.parse(String(requestOptions?.body))).toMatchObject({ dueDate: null });
+  });
+
   it('closes on Escape and keeps the full task workspace link available', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -84,7 +109,9 @@ describe('task details drawer', () => {
     const updated = { ...task, title: 'Retry saved title' };
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Write failed' }), { status: 500 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'Write failed' }), { status: 500 }),
+      )
       .mockResolvedValueOnce(new Response(JSON.stringify(updated), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const onSaved = vi.fn();
@@ -98,7 +125,9 @@ describe('task details drawer', () => {
     expect(onSaved).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Retry saved title' })));
+    await waitFor(() =>
+      expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Retry saved title' })),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -117,12 +146,19 @@ describe('task details drawer', () => {
 
   it('disables Save while the PATCH request is pending', async () => {
     let resolveRequest!: (response: Response) => void;
-    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveRequest = resolve; }));
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveRequest = resolve;
+        }),
+    );
     vi.stubGlobal('fetch', fetchMock);
     render(<TaskDetailsDrawer task={task} labels={labels} onClose={vi.fn()} onSaved={vi.fn()} />);
 
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
-    expect((screen.getByRole('button', { name: /saving/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /saving/i }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
     resolveRequest(new Response(JSON.stringify(task), { status: 200 }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
   });

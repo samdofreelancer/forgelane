@@ -1,4 +1,5 @@
 import type { DomainError, Result } from '../result';
+import type { TaskStatus } from './task-status';
 import type { Task } from './task';
 
 export type TaskCommand =
@@ -7,8 +8,8 @@ export type TaskCommand =
   | { type: 'agent_stopped' }
   | { type: 'approve_review' }
   | { type: 'request_changes'; executionId?: string }
-  | { type: 'set_monitoring' }
-  | { type: 'monitoring_completed' };
+  | { type: 'reopen_task' }
+  | { type: 'manual_move'; targetStatus: TaskStatus };
 
 function invalidTransition(task: Task, command: TaskCommand): Result<Task, DomainError> {
   return {
@@ -58,17 +59,24 @@ export function transitionTask(
       if (command.executionId) currentExecutionId = command.executionId;
       break;
 
-    case 'set_monitoring':
-      if (task.status !== 'in_progress' && task.status !== 'review') {
-        return invalidTransition(task, command);
-      }
-      status = 'monitoring';
+    case 'reopen_task':
+      if (task.status !== 'done') return invalidTransition(task, command);
+      status = 'open';
+      currentExecutionId = null;
       break;
 
-    case 'monitoring_completed':
-      if (task.status !== 'monitoring') return invalidTransition(task, command);
-      status = 'review';
+    case 'manual_move': {
+      const allowedMoves: Partial<Record<TaskStatus, TaskStatus[]>> = {
+        open: ['done'],
+        in_progress: ['review', 'monitoring'],
+        review: ['in_progress', 'monitoring'],
+        monitoring: ['in_progress', 'done'],
+      };
+      if (!allowedMoves[task.status]?.includes(command.targetStatus))
+        return invalidTransition(task, command);
+      status = command.targetStatus;
       break;
+    }
 
     default: {
       const exhaustive: never = command;

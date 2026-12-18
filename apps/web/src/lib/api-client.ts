@@ -188,7 +188,17 @@ export const apiClient = {
     });
   },
   async approveReview(taskId: string) {
-    return request<Task>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' });
+    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' }));
+  },
+  async transitionTask(
+    taskId: string,
+    command: 'reopen_task' | 'manual_move',
+    targetStatus?: Task['status'],
+  ) {
+    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/transitions`, {
+      method: 'POST',
+      body: JSON.stringify({ command, ...(targetStatus ? { targetStatus } : {}) }),
+    }));
   },
   async requestChanges(
     taskId: string,

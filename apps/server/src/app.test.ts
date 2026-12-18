@@ -23,6 +23,7 @@ describe('HTTP API', () => {
         create: vi.fn(),
         getById: vi.fn().mockResolvedValue(null),
         listByProject: vi.fn().mockResolvedValue([]),
+        save: vi.fn(),
         updateContent: vi.fn(),
       },
       labels: {
@@ -315,13 +316,23 @@ describe('HTTP API', () => {
       labelIds: ['55555555-5555-4555-8555-555555555555'],
     });
 
+    vi.mocked(dependencies.tasks.updateContent).mockResolvedValue({ ...task, dueDate: null } as never);
+    const cleared = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: null },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toMatchObject({ dueDate: null });
+    expect(dependencies.tasks.updateContent).toHaveBeenLastCalledWith(task.id, { dueDate: null });
+
     const invalid = await app.inject({
       method: 'PATCH',
       url: `/api/tasks/${task.id}`,
       payload: { dueDate: '2026-02-30' },
     });
     expect(invalid.statusCode).toBe(400);
-    expect(dependencies.tasks.updateContent).toHaveBeenCalledOnce();
+    expect(dependencies.tasks.updateContent).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the health endpoint available without authentication', async () => {
@@ -467,6 +478,60 @@ describe('HTTP API', () => {
     expect(vi.mocked(dependencies.reviewService.approve)).toHaveBeenCalledWith(
       '22222222-2222-4222-8222-222222222222',
     );
+  });
+
+  it('persists an allowed manual task status transition through the domain lifecycle', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Manual completion',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'open' as const,
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    vi.mocked(dependencies.tasks.getById).mockResolvedValue(task as never);
+    vi.mocked(dependencies.tasks.save).mockImplementation(async (updated) => updated as never);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task.id}/transitions`,
+      payload: { command: 'manual_move', targetStatus: 'done' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'done' });
+    expect(dependencies.tasks.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }));
+  });
+
+  it('rejects manual task status transitions outside the workflow matrix', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Invalid transition',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'open' as const,
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    vi.mocked(dependencies.tasks.getById).mockResolvedValue(task as never);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task.id}/transitions`,
+      payload: { command: 'manual_move', targetStatus: 'review' },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(dependencies.tasks.save).not.toHaveBeenCalled();
   });
 
   it('starts a new execution for a review request-changes action', async () => {

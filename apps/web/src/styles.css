@@ -1773,12 +1773,324 @@ pre code { font-size:inherit; }
 :root[data-theme="dark"] .kanban-board { scrollbar-color:#607b69 #202e25; }
 :root[data-theme="dark"] .kanban-board::-webkit-scrollbar-track { background:#202e25; }
 :root[data-theme="dark"] .kanban-board::-webkit-scrollbar-thumb { background:#607b69; border-color:#202e25; }
+.task-card-shell { min-width:0; padding:8px; display:grid; gap:6px; }
+.task-card-workspace-link {
+  min-width:0;
+  min-height:28px;
+  padding:0 4px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  color:var(--green);
+  font-size:10px;
+  font-weight:700;
+}
+.task-card-workspace-link:hover { text-decoration:underline; }
+.task-card-workspace-link:focus-visible { outline:2px solid var(--green); outline-offset:2px; border-radius:4px; }
+:root[data-theme="dark"] .task-card-workspace-link { color:#9ac8a7; }
+.task-card-due-editor {
+  min-width:0;
+  min-height:28px;
+  padding:0 4px;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  color:var(--muted);
+  font-size:10px;
+}
+.task-card-due-editor.overdue { color:#b34239; }
+.task-card-due-editor.soon { color:#a16c20; }
+.task-card-due-editor input {
+  min-width:0;
+  width:auto;
+  max-width:100%;
+  min-height:25px;
+  margin-left:auto;
+  padding:2px 4px;
+  color:inherit;
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:5px;
+  font-size:10px;
+}
+.task-card-due-editor input:hover,
+.task-card-due-editor input:focus { background:var(--panel,#fff); border-color:var(--line); }
+.task-card-due-error { padding:0 4px; color:#b34239; font-size:10px; overflow-wrap:anywhere; }
+:root[data-theme="dark"] .task-card-due-editor input { color:#dce6de; color-scheme:dark; }
+.kanban-board-wrap { position:relative; min-width:0; width:100%; flex:1 1 auto; }
+.kanban-board-wrap::after {
+  position:absolute;
+  z-index:1;
+  top:2px;
+  right:0;
+  bottom:12px;
+  width:22px;
+  content:"";
+  pointer-events:none;
+  opacity:0;
+  background:linear-gradient(90deg,transparent,var(--board-edge,#eef2ef));
+  transition:opacity .16s ease;
+}
+.kanban-board-wrap.can-scroll-right::after { opacity:1; }
+:root[data-theme="dark"] .kanban-board-wrap { --board-edge:#141e18; }
+:root:not([data-theme="dark"]) .kanban-board-wrap { --board-edge:#f6f8f6; }
+.kanban-board { min-width:0; }
+.task-card-shell.panel {
+  min-width:0;
+  padding:0;
+  gap:0;
+  overflow:hidden;
+  background:var(--task-card-surface,#fff);
+  border:1px solid var(--task-card-border,#e5ebe6);
+  border-radius:10px;
+  box-shadow:0 1px 2px #17231d08;
+}
+.task-card-shell[draggable="true"] { cursor:grab; }
+.task-card-shell[draggable="true"]:active { cursor:grabbing; }
+.task-card-shell.is-dragging { opacity:.45; }
+.kanban-column.is-drag-over { background:color-mix(in srgb,var(--panel,#fff) 88%,var(--green)); outline:1px dashed var(--green); outline-offset:-3px; border-radius:10px; }
+:root[data-theme="dark"] .kanban-column.is-drag-over { background:color-mix(in srgb,#1d2a22 88%,#79b58a); }
+.task-card {
+  width:100%;
+  padding:11px 12px 9px;
+  gap:7px;
+  background:transparent;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  text-align:left;
+}
+:root[data-theme="dark"] .task-card-shell.panel {
+  --task-card-surface:#1d2a22;
+  --task-card-border:#2d3d32;
+  box-shadow:0 1px 2px #00000012;
+}
+.task-card:hover { background:color-mix(in srgb,var(--task-card-surface,#fff) 92%,var(--green)); }
+.task-card-id { font-size:11px; color:#98a49c; }
+:root[data-theme="dark"] .task-card-id { color:#819187; }
+.task-card-preview { -webkit-line-clamp:2; }
+.task-card-meta { min-width:0; display:flex; align-items:center; gap:8px; color:var(--muted); font-size:10px; }
+.task-card-meta-strip { min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px; color:var(--muted); font-size:10px; }
+.task-card-checklist { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.task-card-footer {
+  min-width:0;
+  min-height:29px;
+  padding:5px 9px 5px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  color:var(--muted);
+  border-top:1px solid var(--task-card-border,#e5ebe6);
+  background:color-mix(in srgb,var(--task-card-surface,#fff) 96%,var(--green));
+}
+.task-card-due-editor {
+  position:relative;
+  flex:1 1 auto;
+  width:0;
+  min-height:28px;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+.task-card-due-editor:has(input:focus-visible) { outline:2px solid var(--green); outline-offset:1px; border-radius:5px; }
+.task-card-due-editor.due-unset { color:var(--green); border-radius:6px; font-weight:650; transition:background .14s ease,color .14s ease; }
+.task-card-due-editor.due-unset .task-card-due-icon { color:var(--green); }
+.task-card-due-editor.due-unset:hover { color:var(--green); background:var(--green-soft); }
+.task-card-due-editor.due-unset:hover .task-card-due-icon { color:var(--green); }
+.task-card-due-editor input {
+  position:absolute;
+  inset:0;
+  width:100%;
+  max-width:none;
+  height:100%;
+  min-height:100%;
+  margin:0;
+  padding:0;
+  opacity:0;
+  cursor:pointer;
+}
+.task-card-workspace-link {
+  flex:0 0 auto;
+  min-height:28px;
+  justify-content:flex-end;
+  gap:3px;
+  white-space:nowrap;
+  font-size:10px;
+}
+.task-card-due-error { padding:0 4px; }
+.board-scroll-hint { margin:0 0 8px; color:var(--muted); font-size:11px; }
 @media(max-width:1200px) {
   .board-scroll-hint { margin:-8px 0 10px; display:block; color:var(--muted); font-size:11px; }
+}
+@media(max-width:1100px) {
+  .task-card-workspace-link span { display:none; }
+  .task-card-workspace-link { width:25px; justify-content:center; }
 }
 @media(max-width:620px) {
   /* A later legacy .notification-popover rule otherwise overrides the earlier
      mobile bottom-sheet position because both selectors have equal specificity. */
   .notification-root { position:static; }
   .notification-popover.action-center { position:fixed; top:auto; right:0; bottom:0; left:0; width:100%; max-width:none; max-height:min(82dvh,760px); border-radius:16px 16px 0 0; padding-bottom:env(safe-area-inset-bottom); }
+}
+
+/* Board footer polish: dates stay intact, CTAs share one quiet treatment, and
+   narrow lanes wrap instead of compressing metadata into unreadable fragments. */
+.task-card-footer {
+  min-width:0;
+  min-height:34px;
+  padding:5px 8px 6px;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px 6px;
+}
+.task-card-due-editor {
+  flex:1 1 88px;
+  width:auto;
+  min-width:0;
+  min-height:26px;
+  overflow:visible;
+  white-space:nowrap;
+  text-overflow:clip;
+}
+.task-card-due-label { min-width:0; white-space:nowrap; }
+.task-card-workspace-link.task-card-footer-action {
+  flex:0 0 auto;
+  width:auto;
+  min-width:0;
+  min-height:26px;
+  padding:0 7px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  color:var(--muted);
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:6px;
+  font-size:10px;
+  font-weight:650;
+  text-decoration:none;
+  white-space:nowrap;
+}
+.task-card-workspace-link.task-card-footer-action:hover {
+  color:var(--green);
+  background:var(--green-soft);
+  border-color:color-mix(in srgb,var(--green) 14%,transparent);
+  text-decoration:none;
+}
+:root[data-theme="dark"] .task-card-workspace-link.task-card-footer-action { color:#a8b8ad; }
+:root[data-theme="dark"] .task-card-workspace-link.task-card-footer-action:hover {
+  color:#c5e2cd;
+  background:#26382c;
+  border-color:#3b5944;
+}
+.task-list { padding-bottom:24px; }
+.board-result-count { flex:0 0 auto; margin-left:auto; margin-right:4px; padding:0 4px; white-space:nowrap; }
+@media(max-width:1100px) {
+  .task-card-workspace-link.task-card-footer-action span { display:inline; }
+  .task-card-workspace-link.task-card-footer-action { width:auto; }
+}
+@media(max-width:620px) {
+  .board-result-count { margin-left:auto; margin-right:2px; }
+}
+
+/* Compact task creation: keep the two-field form focused without sacrificing
+   keyboard access or allowing the description to escape the dialog. */
+.task-create-dialog {
+  width:min(100%,512px);
+  max-height:calc(100dvh - 40px);
+  overflow-y:auto;
+  padding:20px 22px;
+}
+.task-create-backdrop,
+.task-details-modal-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:80;
+  padding:20px;
+  background:rgb(12 20 15 / 35%);
+  backdrop-filter:blur(2px);
+}
+.task-create-dialog,
+.task-details-modal {
+  color:inherit;
+  background:var(--panel,#fff);
+  border:1px solid var(--line,#dce5de);
+  box-shadow:0 24px 72px rgb(13 28 18 / 24%),0 4px 14px rgb(13 28 18 / 10%);
+}
+.task-drawer-due-date-control { min-width:0; display:flex; align-items:center; gap:8px; }
+.task-drawer-due-date-control input[type="date"] { min-width:0; flex:1 1 auto; }
+.task-drawer-clear-due-date { min-height:32px; padding:0 9px; flex:0 0 auto; font-size:10px; }
+.task-drawer-due-date-empty,
+.task-drawer-due-date-preview { color:var(--muted); font-size:10px; }
+.task-drawer-due-date-preview { margin:-3px 0 2px; }
+:root[data-theme="dark"] .task-create-backdrop,
+:root[data-theme="dark"] .task-details-modal-backdrop { background:rgb(0 0 0 / 66%); }
+:root[data-theme="dark"] .task-create-dialog,
+:root[data-theme="dark"] .task-details-modal {
+  color:#dce6de;
+  background:var(--panel,#1b2820);
+  border-color:var(--line,#34443a);
+  box-shadow:0 24px 72px rgb(0 0 0 / 58%),0 4px 14px rgb(0 0 0 / 28%);
+}
+:root[data-theme="dark"] .task-drawer-due-date-control input[type="date"] {
+  color:#dce6de;
+  color-scheme:dark;
+  background:#202e25;
+  border-color:#3a4b3f;
+}
+:root[data-theme="dark"] .task-drawer-clear-due-date { color:#c2d0c6; background:#202e25; border-color:#3a4b3f; }
+.task-create-dialog .dialog-heading {
+  align-items:center;
+  margin-bottom:17px;
+}
+.task-create-dialog .dialog-heading .eyebrow { margin-bottom:4px; }
+.task-create-dialog .dialog-heading h2 { font-size:19px; }
+.task-create-dialog .dialog-heading .icon-button {
+  flex:0 0 auto;
+  display:grid;
+  place-items:center;
+  line-height:1;
+}
+.task-create-dialog .form-stack { gap:7px; }
+.task-create-dialog .form-stack label,
+.task-create-dialog .form-stack label:not(:first-child) { margin:0 0 1px; }
+.task-create-dialog #task-title:focus {
+  border-color:#78a98a;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--green) 13%,transparent);
+}
+.task-create-dialog .task-create-description {
+  min-height:84px;
+  max-height:160px;
+  resize:vertical;
+  overflow-y:auto;
+}
+.task-create-dialog .dialog-footer {
+  min-width:0;
+  margin-top:9px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.task-create-footer-hints { min-width:0; display:grid; gap:4px; }
+.task-create-footer-hints .status-hint { flex:none; }
+.task-create-footer-hints .status-hint strong { color:var(--green); font-weight:700; }
+.task-create-shortcut { color:var(--muted); font-size:10px; white-space:nowrap; }
+.task-create-footer-actions { flex:0 0 auto; display:flex; align-items:center; gap:7px; }
+:root[data-theme="dark"] .task-create-dialog { color:#dce6de; }
+:root[data-theme="dark"] .task-create-dialog .dialog-heading .icon-button { color:#a9b8ae; background:#26352b; }
+:root[data-theme="dark"] .task-create-dialog .form-stack label { color:#c2d0c6; }
+:root[data-theme="dark"] .task-create-dialog #task-title:focus { border-color:#78c69a; box-shadow:0 0 0 2px #78c69a24; }
+:root[data-theme="dark"] .task-create-footer-hints .status-hint strong { color:#9bd4ae; }
+:root[data-theme="dark"] .task-create-dialog .button-quiet { color:#c2d0c6; background:#202e25; border-color:#3a4b3f; }
+@media(max-width:620px) {
+  .task-create-dialog { padding:18px; }
+  .task-create-dialog .dialog-footer { align-items:stretch; flex-direction:column; gap:10px; }
+  .task-create-footer-actions { justify-content:flex-end; }
 }

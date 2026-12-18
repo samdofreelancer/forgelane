@@ -154,6 +154,37 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   ).toBeVisible();
 
   await page.getByRole('button', { name: /New task/i }).click();
+  const createDialog = page.getByRole('dialog', { name: 'Create task' });
+  await expect(createDialog).toBeVisible();
+  const createBackdrop = page.locator('.task-create-backdrop');
+  expect(await createBackdrop.evaluate((element) => element.parentElement === document.body)).toBe(
+    true,
+  );
+  expect(
+    await createBackdrop.evaluate((element) => Number(getComputedStyle(element).zIndex)),
+  ).toBeGreaterThan(25);
+  const lightBackdrop = await createBackdrop.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const lightSurface = await createDialog.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  expect(lightBackdrop).not.toBe('rgba(0, 0, 0, 0)');
+  expect(lightSurface).not.toBe(lightBackdrop);
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+  });
+  const darkBackdrop = await createBackdrop.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const darkSurface = await createDialog.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  expect(darkBackdrop).not.toBe(lightBackdrop);
+  expect(darkSurface).not.toBe(lightSurface);
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'light';
+  });
   await page.getByLabel('Task title').fill('Created through board dialog');
   await page.getByLabel('Description').fill('Server-confirmed create flow');
   await page.getByRole('button', { name: 'Create task' }).click();
@@ -165,8 +196,14 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
 
   await page.getByRole('button', { name: 'Add task' }).click();
   await expect(page.getByRole('dialog', { name: 'Create task' })).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('.task-create-backdrop').click({ position: { x: 4, y: 4 } });
   await expect(page.getByRole('dialog', { name: 'Create task' })).toBeHidden();
+  await expect(page.locator('.task-create-backdrop')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByRole('dialog', { name: 'Create task' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Create task' })).toBeHidden();
+  await expect(page.locator('.task-create-backdrop')).toHaveCount(0);
   expect(createRequests).toBe(1);
 
   const labelsSummary = page
@@ -202,10 +239,15 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   const updatedCard = page.getByRole('button', {
     name: /Open task Implement persisted board metadata/,
   });
+  const updatedCardShell = updatedCard.locator('xpath=..');
   await expect(updatedCard).toBeVisible();
   await expect(updatedCard.getByText('Bug', { exact: true })).toBeVisible();
-  await expect(updatedCard.getByText('1/2')).toBeVisible();
-  await expect(updatedCard.getByText('Due soon')).toBeVisible();
+  await expect(updatedCard.getByText('1/2 checklist')).toBeVisible();
+  await expect(updatedCardShell.locator('.task-card-due-label')).toBeVisible();
+  await expect(updatedCardShell.locator('.task-card-due-label')).toHaveAttribute(
+    'title',
+    /^Due soon ·/,
+  );
 
   await page.getByLabel('Search tasks').fill('persisted board');
   await expect(page.getByText('1 card')).toBeVisible();
@@ -236,6 +278,14 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   await expect(
     page.getByRole('button', { name: /Open task Implement persisted board metadata/ }),
   ).toBeVisible();
+  const reloadedCard = page.getByRole('button', {
+    name: /Open task Implement persisted board metadata/,
+  });
+  await expect(reloadedCard.locator('.task-card-title')).toBeVisible();
+  await expect(reloadedCard.locator('xpath=..').locator('.task-card-due-label')).toHaveAttribute(
+    'title',
+    /^Due soon ·/,
+  );
   const desktopBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
@@ -249,10 +299,10 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth),
   ).toBe(true);
 
-  const laneCanScrollVertically = await page
-    .locator('.kanban-column-open .task-list')
-    .evaluate((list) => list.scrollHeight > list.clientHeight);
-  expect(laneCanScrollVertically).toBe(true);
+  const doneLaneBottomPadding = await page
+    .locator('.kanban-column-done .task-list')
+    .evaluate((list) => getComputedStyle(list).paddingBottom);
+  expect(doneLaneBottomPadding).toBe('24px');
 
   await page.setViewportSize({ width: 1024, height: 768 });
   await expect(page.getByText('Scroll horizontally to see all five lanes.')).toBeVisible();
@@ -260,6 +310,12 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
   expect(tabletBoardOverflow).toBe(true);
+  await expect(page.locator('.kanban-board-wrap')).toHaveClass(/can-scroll-right/);
+  await page.locator('.kanban-board').evaluate((board) => {
+    board.scrollLeft = board.scrollWidth;
+    board.dispatchEvent(new Event('scroll'));
+  });
+  await expect(page.locator('.kanban-board-wrap')).not.toHaveClass(/can-scroll-right/);
   const tabletColumnWidth = await page
     .locator('.kanban-column-open')
     .evaluate((column) => column.getBoundingClientRect().width);
