@@ -100,13 +100,17 @@ function Get-ListenerPid([int]$port) {
 
 function Stop-ForgeLaneListener([int]$port) {
   # Stop the Bun package runner (and its watcher/Node descendants), not only
-  # the leaf listener which tsx would otherwise respawn.
-  $runners = Get-CimInstance Win32_Process | Where-Object {
-    $_.CommandLine -match 'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/(server|host)\s+dev'
+  # the leaf listener which the package runner would otherwise respawn.
+  # Server and Host are restarted together; Web has its own Vite process.
+  $runnerPattern = if ($port -eq 5173) {
+    'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/web\s+dev'
+  } else {
+    'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/(server|host)\s+dev'
   }
+  $runners = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match $runnerPattern }
   foreach ($runner in $runners) {
     & taskkill.exe /PID $runner.ProcessId /T /F | Out-Null
-    Write-Host "Stopped ForgeLane Server/Host runner (PID $($runner.ProcessId))."
+    Write-Host "Stopped ForgeLane $port runner (PID $($runner.ProcessId))."
   }
   if (-not $runners) {
     $pidOnPort = Get-ListenerPid $port
@@ -119,6 +123,7 @@ function Stop-ForgeLaneListener([int]$port) {
 if ($Restart) {
   Stop-ForgeLaneListener 3001
   Stop-ForgeLaneListener 4321
+  Stop-ForgeLaneListener 5173
 }
 
 $bun = Join-Path $env:APPDATA 'npm\node_modules\bun\bin\bun.exe'
@@ -127,6 +132,14 @@ if (-not (Test-Path -LiteralPath $bun)) {
   if ($bunCommand) { $bun = $bunCommand.Source }
 }
 if (-not (Test-Path -LiteralPath $bun)) { throw 'bun.exe was not found. Install Bun or add it to PATH.' }
+
+# Keep the local schema in sync before starting application processes. Migrations
+# are forward-only and must fail loudly rather than starting against an old schema.
+Write-Host 'Applying pending database migrations...'
+& $bun run --filter @forgelane/database db:migrate
+if ($LASTEXITCODE -ne 0) {
+  throw 'Database migrations failed. ForgeLane services were not started; inspect the migration error above.'
+}
 
 foreach ($port in @(3001, 4321)) {
   $existingPid = Get-ListenerPid $port
@@ -160,6 +173,35 @@ function Wait-Health([string]$name, [string]$url) {
 
 Wait-Health 'Server' 'http://127.0.0.1:3001/health'
 Wait-Health 'Host' 'http://127.0.0.1:4321/health'
+
+function Wait-RegisteredWorkspaces {
+  $configured = [System.Text.Json.JsonDocument]::Parse($env:FORGELANE_WORKSPACES)
+  try {
+    $expectedIds = @($configured.RootElement.EnumerateObject() | ForEach-Object { $_.Name })
+  } finally {
+    $configured.Dispose()
+  }
+  if ($expectedIds.Count -eq 0) { throw 'FORGELANE_WORKSPACES must register at least one workspace.' }
+
+  $missing = $expectedIds
+  for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    try {
+      $registered = @(Invoke-RestMethod -Uri 'http://127.0.0.1:3001/api/workspaces' -TimeoutSec 3)
+      $registeredIds = @($registered | ForEach-Object { $_.workspaceId })
+      $missing = @($expectedIds | Where-Object { $_ -notin $registeredIds })
+      if ($missing.Count -eq 0) {
+        Write-Host "Agent Host workspace registration verified: $($registeredIds -join ', ')"
+        return
+      }
+    } catch {
+      # The Server may be healthy before its Host dependency is reachable.
+    }
+    Start-Sleep -Milliseconds 750
+  }
+  throw "Agent Host did not register all configured workspaces through the Server API: $($missing -join ', '). Inspect Server and Host logs in $logDir."
+}
+
+Wait-RegisteredWorkspaces
 
 $webPid = Get-ListenerPid 5173
 if (-not $webPid) {

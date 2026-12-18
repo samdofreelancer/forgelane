@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, FolderKanban, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
 export function ProjectListPage() {
@@ -9,12 +9,34 @@ export function ProjectListPage() {
   const [name, setName] = useState('');
   const [workspaceId, setWorkspaceId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<'updated' | 'name' | 'created'>('updated');
   const projects = useQuery({ queryKey: ['projects'], queryFn: apiClient.listProjects });
   const workspaces = useQuery({
     queryKey: ['workspaces'],
     queryFn: apiClient.listWorkspaces,
-    enabled: isCreating,
   });
+  const duplicateCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const project of projects.data ?? []) {
+      const key = project.name.trim().toLocaleLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [projects.data]);
+  const visibleProjects = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return (projects.data ?? [])
+      .filter((project) =>
+        `${project.name} ${project.workspaceId}`.toLocaleLowerCase().includes(query),
+      )
+      .sort((a, b) => {
+        if (sort === 'name')
+          return a.name.localeCompare(b.name) || b.updatedAt.getTime() - a.updatedAt.getTime();
+        if (sort === 'created') return b.createdAt.getTime() - a.createdAt.getTime();
+        return b.updatedAt.getTime() - a.updatedAt.getTime();
+      });
+  }, [projects.data, search, sort]);
   useEffect(() => {
     if (!workspaceId && workspaces.data?.length === 1) {
       setWorkspaceId(workspaces.data[0]?.workspaceId ?? '');
@@ -167,26 +189,86 @@ export function ProjectListPage() {
           </div>
         )}
         {projects.isSuccess && projects.data.length > 0 && (
-          <div className="project-grid">
-            {projects.data.map((project) => (
-              <a
-                className="project-card panel"
-                href={`/projects/${project.id}/board`}
-                key={project.id}
-              >
-                <span className="project-icon">
-                  <FolderKanban size={20} />
-                </span>
-                <span className="project-card-main">
-                  <strong>{project.name}</strong>
-                  <small>
-                    {project.workspaceId ? 'Workspace connected' : 'Workspace not connected'}
-                  </small>
-                </span>
-                <ArrowUpRight className="project-arrow" size={18} />
-              </a>
-            ))}
-          </div>
+          <>
+            <fieldset className="project-list-toolbar">
+              <legend className="sr-only">Project list controls</legend>
+              <label className="project-search-field">
+                <span className="sr-only">Search projects</span>
+                <input
+                  type="search"
+                  aria-label="Search projects"
+                  placeholder="Search projects or workspaces…"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </label>
+              <label className="project-sort-field">
+                <span>Sort</span>
+                <select
+                  aria-label="Sort projects"
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as typeof sort)}
+                >
+                  <option value="updated">Recently updated</option>
+                  <option value="created">Recently created</option>
+                  <option value="name">Name</option>
+                </select>
+              </label>
+              <span className="project-result-count" aria-live="polite">
+                {search.trim()
+                  ? `${visibleProjects.length} of ${projects.data.length} projects`
+                  : `${projects.data.length} projects`}
+              </span>
+            </fieldset>
+            {visibleProjects.length === 0 ? (
+              <div className="empty-state panel">
+                <h2>No matching projects</h2>
+                <p className="muted">Try another project name or workspace ID.</p>
+                <button type="button" className="button button-quiet" onClick={() => setSearch('')}>
+                  Clear search
+                </button>
+              </div>
+            ) : (
+              <div className="project-grid">
+                {visibleProjects.map((project) => {
+                  const sameNameCount =
+                    duplicateCounts.get(project.name.trim().toLocaleLowerCase()) ?? 1;
+                  return (
+                    <a
+                      className="project-card panel"
+                      href={`/projects/${project.id}/board`}
+                      key={project.id}
+                    >
+                      <span className="project-icon">
+                        <FolderKanban size={20} />
+                      </span>
+                      <span className="project-card-main">
+                        <strong>{project.name}</strong>
+                        {sameNameCount > 1 && (
+                          <small className="project-duplicate-note">
+                            {sameNameCount} records share this name · ID …{project.id.slice(-6)}
+                          </small>
+                        )}
+                        <small>
+                          {workspaces.isPending
+                            ? 'Checking workspace…'
+                            : workspaces.isError
+                              ? 'Agent Host unavailable'
+                              : workspaces.data?.some(
+                                    (workspace) => workspace.workspaceId === project.workspaceId,
+                                  )
+                                ? 'Workspace connected'
+                                : 'Workspace disconnected'}
+                        </small>
+                        <small>Created {project.createdAt.toLocaleDateString()}</small>
+                      </span>
+                      <ArrowUpRight className="project-arrow" size={18} />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
       </section>
     </main>

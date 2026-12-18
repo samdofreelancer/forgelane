@@ -4,6 +4,10 @@
 
 ForgeLane is an AI coding task and execution platform. It manages task lifecycle, execution sessions, provider-native approvals, and human review. OpenCode is the first execution provider; provider adapters keep the architecture open for future agents.
 
+## Project board
+
+The project board keeps the five ForgeLane lifecycle lanes (Open, In Progress, Review, Monitoring, and Done) and adds compact Trello-inspired cards with project labels, due dates, checklist progress, and active-execution context. Search, label Any/All matching, due-date filters, and per-lane sorting help narrow the current project's work; filter counts reflect the visible cards. Labels and due dates are persisted and remain available after reload. A task details drawer edits title, description, checklist, labels, and due date, while the full task workspace remains the place to start an agent session, continue a conversation, request changes, or approve a review. Board interactions never start an execution or move a task between lifecycle states. Tasks enter In Progress only after an explicit Start session action, and human approval is still required to move Review to Done.
+
 ## MVP workflow
 
 1. Create a project and connect it to a registered repository workspace.

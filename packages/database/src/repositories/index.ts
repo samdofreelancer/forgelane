@@ -18,7 +18,8 @@ export type {
 export { ExecutionRepository } from './execution.repository';
 export type { CreateProjectInput } from './project.repository';
 export { ProjectRepository } from './project.repository';
+export { ProjectLabelConflictError, ProjectLabelRepository } from './project-label.repository';
 export type { SessionRecord } from './session.repository';
 export { SessionRepository } from './session.repository';
-export type { CreateTaskInput } from './task.repository';
-export { TaskRepository } from './task.repository';
+export type { CreateTaskInput, UpdateTaskContentInput } from './task.repository';
+export { TaskLabelScopeError, TaskRepository } from './task.repository';

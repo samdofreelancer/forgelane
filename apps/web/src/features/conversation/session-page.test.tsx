@@ -1,20 +1,183 @@
 // @vitest-environment happy-dom
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApprovalCard, scrollConversationToBottom, TurnView } from './session-page';
+import { ApprovalCard, SessionPage, scrollConversationToBottom, TurnView } from './session-page';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('standalone session loading and composer', () => {
+  it('offers retry after a session load failure and restores the live composer', async () => {
+    let sessionReads = 0;
+    const sessionId = '44444444-4444-4444-8444-444444444444';
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Session loading retry',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'in_progress',
+      currentExecutionId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn().mockImplementation(() => ({
+        onopen: null,
+        onerror: null,
+        onmessage: null,
+        close: vi.fn(),
+      })),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === `/api/sessions/${sessionId}`) {
+          sessionReads += 1;
+          return Promise.resolve(
+            sessionReads === 1
+              ? new Response(JSON.stringify({ error: 'temporary session outage' }), { status: 502 })
+              : new Response(
+                  JSON.stringify({
+                    session: { id: sessionId, title: task.title, provider: 'opencode' },
+                    execution: { id: task.currentExecutionId, status: 'running' },
+                    task,
+                  }),
+                  { status: 200 },
+                ),
+          );
+        }
+        if (url === `/api/sessions/${sessionId}/approvals` || url === '/api/action-required') {
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        }
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionPage sessionId={sessionId} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Could not load session.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: task.title })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Message the agent' })).toBeTruthy();
+    expect(sessionReads).toBe(2);
+  });
+
+  it('allows choosing a model in the standalone session composer and sends follow-ups with it', async () => {
+    const sessionId = '44444444-4444-4444-8444-444444444444';
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Session model selection',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'in_progress',
+      currentExecutionId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `/api/sessions/${sessionId}`)
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              session: { id: sessionId, title: task.title, provider: 'opencode' },
+              execution: { id: task.currentExecutionId, status: 'completed' },
+              task,
+            }),
+            { status: 200 },
+          ),
+        );
+      if (url === `/api/tasks/${task.id}/models`)
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                id: 'claude-sonnet-4',
+                providerId: 'anthropic',
+                name: 'Claude Sonnet 4',
+                enabled: true,
+              },
+            ]),
+            { status: 200 },
+          ),
+        );
+      if (url === `/api/sessions/${sessionId}/messages` && init?.method === 'POST')
+        return Promise.resolve(
+          new Response(JSON.stringify({ messageId: 'message-1' }), { status: 201 }),
+        );
+      if (url === `/api/sessions/${sessionId}/approvals` || url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn().mockImplementation(() => ({
+        onopen: null,
+        onerror: null,
+        onmessage: null,
+        close: vi.fn(),
+      })),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <SessionPage sessionId={sessionId} />
+      </QueryClientProvider>,
+    );
+
+    const modelTrigger = await screen.findByRole('button', {
+      name: 'Model for follow-up: Provider default',
+    });
+    fireEvent.click(modelTrigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'Claude Sonnet 4 · anthropic' }));
+    expect(modelTrigger.textContent).toContain('Claude Sonnet 4 · anthropic');
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message the agent' }), {
+      target: { value: 'Continue with the selected model' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    await vi.waitFor(() => {
+      const request = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url) === `/api/sessions/${sessionId}/messages` && init?.method === 'POST',
+      );
+      expect(request).toBeDefined();
+      expect(JSON.parse(String(request?.[1]?.body))).toEqual({
+        text: 'Continue with the selected model',
+        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4' },
+      });
+    });
+  });
+});
 
 describe('conversation auto-scroll', () => {
-  it('scrolls the Task Detail container, not the visible-overflow feed, when embedded', () => {
+  it('scrolls the actual conversation feed in the embedded Task Detail workspace', () => {
     const taskScroll = document.createElement('div');
     taskScroll.className = 'task-session-scroll';
     const feed = document.createElement('div');
     feed.className = 'conversation-feed';
     taskScroll.append(feed);
     document.body.append(taskScroll);
-    Object.defineProperty(taskScroll, 'scrollHeight', { configurable: true, value: 920 });
+    Object.defineProperty(feed, 'scrollHeight', { configurable: true, value: 920 });
     const outerScroll = vi.fn();
     const innerScroll = vi.fn();
     taskScroll.scrollTo = outerScroll;
@@ -22,8 +185,8 @@ describe('conversation auto-scroll', () => {
 
     scrollConversationToBottom(feed, true);
 
-    expect(outerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
-    expect(innerScroll).not.toHaveBeenCalled();
+    expect(innerScroll).toHaveBeenCalledWith({ top: 920, behavior: 'auto' });
+    expect(outerScroll).not.toHaveBeenCalled();
     taskScroll.remove();
   });
 
@@ -66,6 +229,36 @@ describe('TurnView response metadata', () => {
     expect(screen.getByRole('button', { name: 'Copy response' })).toBeTruthy();
     expect(screen.getByText('Total time · 12s')).toBeTruthy();
     expect(screen.getByText('provider · model-x')).toBeTruthy();
+  });
+
+  it('offers explicit apply actions for completed agent proposals', () => {
+    const applyDescription = vi.fn();
+    const applyChecklist = vi.fn();
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+              rawEvents: [],
+            },
+          ],
+        }}
+        onApplyDescription={applyDescription}
+        onApplyChecklist={applyChecklist}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to Description' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add 2 to Checklist' }));
+
+    expect(applyDescription).toHaveBeenCalledWith(
+      '## Execution plan\n- [ ] Add API validation\n- [ ] Cover it with tests',
+    );
+    expect(applyChecklist).toHaveBeenCalledWith(['Add API validation', 'Cover it with tests']);
   });
 
   it('shows average output tokens per second only when provider usage is available', () => {
@@ -144,6 +337,58 @@ describe('TurnView response metadata', () => {
     expect(screen.getByText('1 call')).toBeTruthy();
   });
 
+  it('shows concise command and file-target previews on expanded tool rows', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'tool-shell',
+              type: 'tool',
+              toolName: 'Bash',
+              toolState: 'Completed',
+              input: { command: 'bun test --watch=false' },
+            },
+            {
+              id: 'tool-read',
+              type: 'tool',
+              toolName: 'Read',
+              toolState: 'Completed',
+              input: { filePath: 'apps/web/src/main.tsx' },
+            },
+          ] as never,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('bun test --watch=false')).toBeTruthy();
+    expect(screen.getByText('apps/web/src/main.tsx')).toBeTruthy();
+    expect(screen.getAllByText('Completed')).toHaveLength(2);
+  });
+
+  it('adds a copy action to fenced markdown code blocks', () => {
+    const { container } = render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '```bash\nbun run test\n```',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const codeBlock = container.querySelector('.markdown-code-block');
+    expect(codeBlock?.querySelector('pre code')?.textContent?.trimEnd()).toBe('bun run test');
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeTruthy();
+  });
+
   it('does not add a redundant Response label inside an assistant turn', () => {
     render(<TurnView turn={turn('completed')} />);
     expect(screen.queryByText('Response')).toBeNull();
@@ -173,6 +418,26 @@ describe('TurnView response metadata', () => {
     expect(document.getElementById('response-assistant-1-overview-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-threat-models-1')).toBeTruthy();
     expect(document.getElementById('response-assistant-1-checklist-1')).toBeTruthy();
+  });
+
+  it('keeps the response contents outline hidden for short responses', () => {
+    render(
+      <TurnView
+        turn={{
+          ...turn('completed'),
+          parts: [
+            {
+              id: 'text-1',
+              type: 'text',
+              content: '## Overview\n\nIntro.\n\n## Details\n\nMore detail.',
+              rawEvents: [],
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(screen.queryByRole('navigation', { name: 'Response contents' })).toBeNull();
   });
 
   it('renders GFM task-list checkboxes inline, enabled, and clickable through their label', () => {

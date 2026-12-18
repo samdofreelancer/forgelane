@@ -23,6 +23,14 @@ describe('HTTP API', () => {
         create: vi.fn(),
         getById: vi.fn().mockResolvedValue(null),
         listByProject: vi.fn().mockResolvedValue([]),
+        save: vi.fn(),
+        updateContent: vi.fn(),
+      },
+      labels: {
+        listByProject: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
       },
       events: {
         listAfter: vi.fn().mockResolvedValue([]),
@@ -165,6 +173,168 @@ describe('HTTP API', () => {
     });
   });
 
+  it('updates task description and checklist only through an explicit patch', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Implement API',
+      description: 'Original context',
+      checklist: [],
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    dependencies.tasks.updateContent = vi.fn().mockImplementation(async (_taskId, input) => ({
+      ...task,
+      ...input,
+      updatedAt: new Date('2026-12-09T00:00:00.000Z'),
+    }));
+
+    const response = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: {
+        description: 'Approved agent proposal',
+        checklist: [
+          {
+            id: '55555555-5555-4555-8555-555555555555',
+            text: 'Add regression tests',
+            completed: false,
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      description: 'Approved agent proposal',
+      checklist: [{ text: 'Add regression tests', completed: false }],
+    });
+    expect(dependencies.tasks.updateContent).toHaveBeenCalledWith(task.id, {
+      description: 'Approved agent proposal',
+      checklist: [
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          text: 'Add regression tests',
+          completed: false,
+        },
+      ],
+    });
+  });
+
+  it('rejects invalid checklist updates without mutating the task', async () => {
+    const response = await app.inject({
+      method: 'PATCH',
+      url: '/api/tasks/22222222-2222-4222-8222-222222222222',
+      payload: { checklist: [{ id: 'not-a-uuid', text: '', completed: 'no' }] },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: 'validation_error' });
+    expect(dependencies.tasks.updateContent).not.toHaveBeenCalled();
+  });
+
+  it('lists and creates project-scoped labels after validating the project', async () => {
+    const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ForgeLane' };
+    const label = {
+      id: '55555555-5555-4555-8555-555555555555',
+      projectId: project.id,
+      name: 'Bug',
+      color: '#d94b4b',
+    };
+    vi.mocked(dependencies.projects.getById).mockResolvedValue(project as never);
+    vi.mocked(dependencies.labels.create).mockResolvedValue(label);
+    vi.mocked(dependencies.labels.listByProject).mockResolvedValue([label]);
+
+    const created = await app.inject({
+      method: 'POST',
+      url: `/api/projects/${project.id}/labels`,
+      payload: { name: ' Bug ', color: '#d94b4b' },
+    });
+    const listed = await app.inject({ method: 'GET', url: `/api/projects/${project.id}/labels` });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toEqual(label);
+    expect(dependencies.labels.create).toHaveBeenCalledWith({
+      projectId: project.id,
+      name: 'Bug',
+      color: '#d94b4b',
+    });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json()).toEqual([label]);
+  });
+
+  it('updates and deletes only labels addressed within the project', async () => {
+    const projectId = '11111111-1111-4111-8111-111111111111';
+    const labelId = '55555555-5555-4555-8555-555555555555';
+    const label = { id: labelId, projectId, name: 'Urgent', color: '#ff9900' };
+    vi.mocked(dependencies.projects.getById).mockResolvedValue({ id: projectId } as never);
+    vi.mocked(dependencies.labels.update).mockResolvedValue(label);
+    vi.mocked(dependencies.labels.delete).mockResolvedValue(true);
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${projectId}/labels/${labelId}`,
+      payload: { name: 'Urgent', color: '#ff9900' },
+    });
+    const deleted = await app.inject({
+      method: 'DELETE',
+      url: `/api/projects/${projectId}/labels/${labelId}`,
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(dependencies.labels.update).toHaveBeenCalledWith(projectId, labelId, {
+      name: 'Urgent',
+      color: '#ff9900',
+    });
+    expect(deleted.statusCode).toBe(204);
+    expect(dependencies.labels.delete).toHaveBeenCalledWith(projectId, labelId);
+  });
+
+  it('persists due-date and label metadata through task PATCH and rejects impossible dates', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Implement API',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: '2026-12-24',
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    vi.mocked(dependencies.tasks.updateContent).mockResolvedValue(task as never);
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: '2026-12-24', labelIds: ['55555555-5555-4555-8555-555555555555'] },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toMatchObject({ dueDate: '2026-12-24', labels: [] });
+    expect(dependencies.tasks.updateContent).toHaveBeenCalledWith(task.id, {
+      dueDate: '2026-12-24',
+      labelIds: ['55555555-5555-4555-8555-555555555555'],
+    });
+
+    vi.mocked(dependencies.tasks.updateContent).mockResolvedValue({ ...task, dueDate: null } as never);
+    const cleared = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: null },
+    });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json()).toMatchObject({ dueDate: null });
+    expect(dependencies.tasks.updateContent).toHaveBeenLastCalledWith(task.id, { dueDate: null });
+
+    const invalid = await app.inject({
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      payload: { dueDate: '2026-02-30' },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(dependencies.tasks.updateContent).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the health endpoint available without authentication', async () => {
     const response = await app.inject({ method: 'GET', url: '/health' });
 
@@ -267,6 +437,7 @@ describe('HTTP API', () => {
         sessionTitle: 'Implement feature',
         kind: 'permission',
         title: 'bash',
+        payload: { data: { resources: ['src/**'] } },
         createdAt: new Date('2026-12-05T10:00:00.000Z'),
       },
     ] as never);
@@ -276,7 +447,12 @@ describe('HTTP API', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject([
-      { sessionTitle: 'Implement feature', kind: 'permission', title: 'bash' },
+      {
+        sessionTitle: 'Implement feature',
+        kind: 'permission',
+        title: 'bash',
+        payload: { data: { resources: ['src/**'] } },
+      },
     ]);
   });
 
@@ -302,6 +478,60 @@ describe('HTTP API', () => {
     expect(vi.mocked(dependencies.reviewService.approve)).toHaveBeenCalledWith(
       '22222222-2222-4222-8222-222222222222',
     );
+  });
+
+  it('persists an allowed manual task status transition through the domain lifecycle', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Manual completion',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'open' as const,
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    vi.mocked(dependencies.tasks.getById).mockResolvedValue(task as never);
+    vi.mocked(dependencies.tasks.save).mockImplementation(async (updated) => updated as never);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task.id}/transitions`,
+      payload: { command: 'manual_move', targetStatus: 'done' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: 'done' });
+    expect(dependencies.tasks.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }));
+  });
+
+  it('rejects manual task status transitions outside the workflow matrix', async () => {
+    const task = {
+      id: '22222222-2222-4222-8222-222222222222',
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Invalid transition',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'open' as const,
+      currentExecutionId: null,
+      createdAt: new Date('2026-12-05T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-05T00:00:00.000Z'),
+    };
+    vi.mocked(dependencies.tasks.getById).mockResolvedValue(task as never);
+
+    const response = await app.inject({
+      method: 'POST',
+      url: `/api/tasks/${task.id}/transitions`,
+      payload: { command: 'manual_move', targetStatus: 'review' },
+    });
+
+    expect(response.statusCode).toBe(409);
+    expect(dependencies.tasks.save).not.toHaveBeenCalled();
   });
 
   it('starts a new execution for a review request-changes action', async () => {

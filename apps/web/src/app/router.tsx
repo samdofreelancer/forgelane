@@ -47,7 +47,7 @@ const taskRoute = createRoute({
   path: '/tasks/$taskId',
   component: function TaskRoute() {
     const { taskId } = taskRoute.useParams();
-    return <TaskDetailPage taskId={taskId} />;
+    return <TaskDetailPage key={taskId} taskId={taskId} />;
   },
 });
 const sessionRoute = createRoute({
@@ -63,7 +63,7 @@ const sessionRoute = createRoute({
           </main>
         }
       >
-        <SessionPage sessionId={sessionId} />
+        <SessionPage key={sessionId} sessionId={sessionId} />
       </Suspense>
     );
   },

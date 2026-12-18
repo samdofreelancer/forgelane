@@ -13,8 +13,12 @@ import {
 } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { type ApprovalItem, apiClient } from '../../lib/api-client';
+import { apiClient } from '../../lib/api-client';
+import { ApprovalCard } from '../action-required/approval-card';
 import { NotificationBell } from '../action-required/notification-bell';
+import { ModelCombobox } from '../tasks/model-combobox';
+
+export { ApprovalCard };
 
 function remarkAgentResponseFixes() {
   return (tree: { children?: unknown[] }) => {
@@ -36,6 +40,44 @@ function remarkAgentResponseFixes() {
   };
 }
 
+function toolParameterSummary(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const candidates = ['command', 'filePath', 'path', 'pattern', 'query', 'searchQuery', 'url'];
+  for (const key of candidates) {
+    const value = Reflect.get(input, key);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function isSubagentTool(toolName: string | undefined): boolean {
+  const normalized = toolName?.trim().toLowerCase() ?? '';
+  return (
+    normalized === 'task' || normalized.includes('subagent') || normalized.includes('delegate')
+  );
+}
+
+function runningSubagentCount(turns: ConversationTurn[]): number {
+  return turns.reduce(
+    (count, turn) =>
+      count +
+      turn.parts.filter(
+        (part) =>
+          part.type === 'tool' &&
+          isSubagentTool(part.toolName) &&
+          ['running', 'in_progress', 'working'].includes((part.toolState ?? '').toLowerCase()),
+      ).length,
+    0,
+  );
+}
+
+function markdownNodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(markdownNodeText).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return markdownNodeText(node.props.children);
+  return '';
+}
+
 interface StreamEvent {
   id: number;
   eventType: string;
@@ -52,25 +94,31 @@ function toProviderEvent(event: StreamEvent) {
   };
 }
 
-function conversationScrollContainer(feed: HTMLDivElement, embedded: boolean): HTMLElement {
-  if (embedded) {
-    return feed.closest<HTMLElement>('.task-session-scroll') ?? feed;
-  }
-  return feed;
+export function scrollConversationToBottom(feed: HTMLDivElement, _embedded: boolean): void {
+  // The feed itself owns overflow in both standalone Session and the split Task Detail
+  // workspace. Scrolling the legacy .task-session-scroll wrapper does nothing because
+  // that wrapper is now a clipped flex layout rather than the scroll viewport.
+  feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' });
 }
 
-export function scrollConversationToBottom(feed: HTMLDivElement, embedded: boolean): void {
-  const container = conversationScrollContainer(feed, embedded);
-  container.scrollTo({ top: container.scrollHeight, behavior: 'auto' });
-}
-
-export function TurnView({ turn }: { turn: ConversationTurn }) {
+export function TurnView({
+  turn,
+  onApplyDescription,
+  onApplyChecklist,
+}: {
+  turn: ConversationTurn;
+  onApplyDescription?: (response: string) => void;
+  onApplyChecklist?: (items: string[]) => void;
+}) {
   const textParts = turn.parts.filter(
     (part) => part.type === 'text' && typeof part.content === 'string' && part.content.length > 0,
   );
   // Keep the provider's original whitespace/indentation: trimming each part can destroy
   // indentation that Markdown uses to express nested lists and continuation blocks.
   const response = textParts.map((part) => part.content ?? '').join('\n\n');
+  const proposedChecklist = [...response.matchAll(/^\s*[-*+]\s+\[[ xX]\]\s+(.+)$/gm)]
+    .map((match) => match[1]?.trim() ?? '')
+    .filter(Boolean);
   const headings = [...response.matchAll(/^##\s+(.+)$/gm)]
     .map((match) => match[1]?.trim() ?? '')
     .filter(Boolean);
@@ -98,6 +146,7 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
       : undefined;
   const latestToolState = latestTool?.toolState ?? 'Activity';
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   if (!response && toolParts.length === 0) return null;
   const duration =
     turn.role === 'assistant' && turn.status === 'completed' && turn.startedAt && turn.completedAt
@@ -155,6 +204,7 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
             {toolParts.map((part) => {
               const state = part.toolState ?? 'Activity';
               const stateClass = state.toLowerCase().replace(/[^a-z]+/g, '-');
+              const parameterSummary = toolParameterSummary(part.input);
               const input =
                 part.input === undefined ? undefined : JSON.stringify(part.input, null, 2);
               const output =
@@ -164,7 +214,12 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
                   <summary>
                     <span className={`tool-activity-status ${stateClass}`} aria-hidden="true" />
                     <strong>{part.toolName ?? 'Tool'}</strong>
-                    <span>{state}</span>
+                    <span className="tool-activity-state">{state}</span>
+                    {parameterSummary && (
+                      <span className="tool-activity-parameter" title={parameterSummary}>
+                        {parameterSummary}
+                      </span>
+                    )}
                   </summary>
                   {(input || output) && (
                     <div className="tool-activity-details">
@@ -266,6 +321,26 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
                     <table {...props}>{children}</table>
                   </div>
                 ),
+                pre: ({ children, node: _node, ...props }) => {
+                  const code = markdownNodeText(children);
+                  return (
+                    <div className="markdown-code-block">
+                      <button
+                        className="markdown-code-copy"
+                        type="button"
+                        title="Copy code"
+                        aria-label="Copy code"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(code).then(() => setCopiedCode(true));
+                        }}
+                      >
+                        {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+                        <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <pre {...props}>{children}</pre>
+                    </div>
+                  );
+                },
                 h2: ({ children, node: _node, ...props }) => (
                   <h2 id={headingId(String(children))} {...props}>
                     {children}
@@ -303,348 +378,23 @@ export function TurnView({ turn }: { turn: ConversationTurn }) {
               <span className="response-duration">{tokensPerSecond} tok/s</span>
             )}
           </div>
+          {(onApplyDescription || (onApplyChecklist && proposedChecklist.length > 0)) && (
+            <div className="agent-output-actions" role="toolbar" aria-label="Apply agent output">
+              {onApplyDescription && (
+                <button type="button" onClick={() => onApplyDescription(response)}>
+                  Apply to Description
+                </button>
+              )}
+              {onApplyChecklist && proposedChecklist.length > 0 && (
+                <button type="button" onClick={() => onApplyChecklist(proposedChecklist)}>
+                  + Add {proposedChecklist.length} to Checklist
+                </button>
+              )}
+            </div>
+          )}
         </footer>
       )}
     </article>
-  );
-}
-
-interface QuestionField {
-  key: string;
-  title: string;
-  description?: string;
-  type: string;
-  required: boolean;
-  hidden: boolean;
-  options: Array<{ value: string; label: string }>;
-  custom: boolean;
-  defaultValue?: unknown;
-}
-
-function questionFields(payload: unknown): QuestionField[] {
-  if (typeof payload !== 'object' || payload === null) return [];
-  const data = Reflect.get(payload, 'data');
-  if (typeof data !== 'object' || data === null) return [];
-  const form = Reflect.get(data, 'form');
-  if (typeof form !== 'object' || form === null) return [];
-  const fields = Reflect.get(form, 'fields');
-  if (!Array.isArray(fields)) return [];
-  return fields.flatMap((field): QuestionField[] => {
-    if (typeof field !== 'object' || field === null) return [];
-    const key = Reflect.get(field, 'key');
-    const type = Reflect.get(field, 'type');
-    if (typeof key !== 'string' || typeof type !== 'string') return [];
-    const rawOptions = Reflect.get(field, 'options');
-    const options = Array.isArray(rawOptions)
-      ? rawOptions.flatMap((option): Array<{ value: string; label: string }> => {
-          if (typeof option !== 'object' || option === null) return [];
-          const value = Reflect.get(option, 'value');
-          const label = Reflect.get(option, 'label');
-          return typeof value === 'string'
-            ? [{ value, label: typeof label === 'string' ? label : value }]
-            : [];
-        })
-      : [];
-    const title = Reflect.get(field, 'title');
-    const description = Reflect.get(field, 'description');
-    return [
-      {
-        key,
-        type,
-        title: typeof title === 'string' && title ? title : key,
-        ...(typeof description === 'string' ? { description } : {}),
-        required: Reflect.get(field, 'required') !== false,
-        hidden: Reflect.get(field, 'hidden') === true,
-        options,
-        custom: Reflect.get(field, 'custom') === true,
-        defaultValue: Reflect.get(field, 'default'),
-      },
-    ];
-  });
-}
-
-function formDescription(payload: unknown): string | undefined {
-  if (typeof payload !== 'object' || payload === null) return undefined;
-  const data = Reflect.get(payload, 'data');
-  if (typeof data !== 'object' || data === null) return undefined;
-  const form = Reflect.get(data, 'form');
-  if (typeof form !== 'object' || form === null) return undefined;
-  const description = Reflect.get(form, 'description');
-  return typeof description === 'string' && description.trim() ? description : undefined;
-}
-
-function permissionDetails(payload: unknown): { message?: string; resources: string[] } {
-  if (typeof payload !== 'object' || payload === null) return { resources: [] };
-  const data = Reflect.get(payload, 'data');
-  if (typeof data !== 'object' || data === null) return { resources: [] };
-  const message = Reflect.get(data, 'message');
-  const rawResources = Reflect.get(data, 'resources');
-  return {
-    ...(typeof message === 'string' && message.trim() ? { message } : {}),
-    resources: Array.isArray(rawResources)
-      ? rawResources.filter((resource): resource is string => typeof resource === 'string')
-      : [],
-  };
-}
-
-export function ApprovalCard({
-  approval,
-  onResolve,
-  pending,
-}: {
-  approval: ApprovalItem;
-  onResolve: (resolution: unknown) => void;
-  pending: boolean;
-}) {
-  const fields = questionFields(approval.payload);
-  const description = formDescription(approval.payload);
-  const permission = permissionDetails(approval.payload);
-  const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(
-      fields.map((field) => [
-        field.key,
-        field.defaultValue ??
-          (field.type === 'boolean' ? false : field.type === 'multiselect' ? [] : ''),
-      ]),
-    ),
-  );
-  const [customValues, setCustomValues] = useState<Record<string, string>>({});
-  const [fallbackAnswer, setFallbackAnswer] = useState('{}');
-  const [answerError, setAnswerError] = useState('');
-  const missingRequired = fields.some((field) => {
-    if (!field.required || field.hidden) return false;
-    const value = values[field.key];
-    if (value === '__custom') return !(customValues[field.key] ?? '').trim();
-    if (field.type === 'multiselect') return !Array.isArray(value) || value.length === 0;
-    if (field.type === 'boolean') return value !== true;
-    return value === undefined || value === null || value === '';
-  });
-  return (
-    <section className="approval-card panel">
-      <div className="approval-card-heading">
-        <span className="approval-kind">
-          {approval.kind === 'permission' ? 'Permission required' : 'Decision required'}
-        </span>
-        <strong>{approval.title}</strong>
-        {description && <p className="approval-description">{description}</p>}
-      </div>
-      {approval.kind === 'permission' ? (
-        <>
-          {permission.message && <p className="approval-description">{permission.message}</p>}
-          {permission.resources.length > 0 && (
-            <ul className="approval-resources" aria-label="Requested resources">
-              {permission.resources.map((resource) => (
-                <li key={resource}>
-                  <code>{resource}</code>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="approval-actions">
-            <button
-              className="button button-primary"
-              type="button"
-              disabled={pending}
-              onClick={() => onResolve({ kind: 'permission', decision: 'once' })}
-            >
-              Allow once
-            </button>
-            <button
-              className="button button-quiet"
-              type="button"
-              disabled={pending}
-              onClick={() => onResolve({ kind: 'permission', decision: 'always' })}
-            >
-              Always allow
-            </button>
-            <button
-              className="button button-danger"
-              type="button"
-              disabled={pending}
-              onClick={() => onResolve({ kind: 'permission', decision: 'reject' })}
-            >
-              Deny
-            </button>
-          </div>
-        </>
-      ) : (
-        <form
-          className="approval-decision"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (fields.length === 0) {
-              try {
-                const parsed: unknown = JSON.parse(fallbackAnswer);
-                if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-                  throw new Error('Answer must be a JSON object');
-                onResolve({ kind: 'decision', answer: parsed });
-                setAnswerError('');
-              } catch (error) {
-                setAnswerError(error instanceof Error ? error.message : 'Invalid JSON');
-              }
-              return;
-            }
-            const answer = Object.fromEntries(
-              fields.flatMap((field) => {
-                let value = values[field.key];
-                if (value === '__custom') value = customValues[field.key] ?? '';
-                if (value === '' && !field.required) return [];
-                if (field.type === 'integer' || field.type === 'number') value = Number(value);
-                return [[field.key, value]];
-              }),
-            );
-            onResolve({ kind: 'decision', answer });
-          }}
-        >
-          {fields.length === 0 ? (
-            <>
-              <label htmlFor={`approval-answer-${approval.id}`}>Answer payload (JSON)</label>
-              <textarea
-                id={`approval-answer-${approval.id}`}
-                rows={4}
-                value={fallbackAnswer}
-                onChange={(event) => setFallbackAnswer(event.target.value)}
-              />
-            </>
-          ) : (
-            fields
-              .filter((field) => !field.hidden)
-              .map((field) => {
-                const id = `approval-${approval.id}-${field.key}`;
-                const value = values[field.key];
-                return (
-                  <div className="approval-field" key={field.key}>
-                    <label htmlFor={id}>
-                      {field.title}
-                      {field.required ? ' *' : ''}
-                    </label>
-                    {field.description && <p className="muted">{field.description}</p>}
-                    {field.type === 'boolean' ? (
-                      <input
-                        id={id}
-                        type="checkbox"
-                        checked={value === true}
-                        onChange={(event) =>
-                          setValues((current) => ({
-                            ...current,
-                            [field.key]: event.target.checked,
-                          }))
-                        }
-                      />
-                    ) : field.type === 'multiselect' ? (
-                      <select
-                        id={id}
-                        multiple
-                        value={Array.isArray(value) ? (value as string[]) : []}
-                        onChange={(event) =>
-                          setValues((current) => ({
-                            ...current,
-                            [field.key]: Array.from(
-                              event.target.selectedOptions,
-                              (option) => option.value,
-                            ),
-                          }))
-                        }
-                      >
-                        {field.options.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : field.options.length > 0 ? (
-                      <>
-                        <div
-                          className="approval-option-list"
-                          role="radiogroup"
-                          aria-labelledby={id}
-                        >
-                          {field.options.map((option, index) => (
-                            <label
-                              className={`approval-option${value === option.value ? ' selected' : ''}`}
-                              key={option.value}
-                            >
-                              <input
-                                type="radio"
-                                name={id}
-                                value={option.value}
-                                checked={value === option.value}
-                                required={field.required && index === 0}
-                                onChange={() =>
-                                  setValues((current) => ({
-                                    ...current,
-                                    [field.key]: option.value,
-                                  }))
-                                }
-                              />
-                              <span className="approval-option-indicator" />
-                              <span className="approval-option-copy">
-                                <strong>{option.label}</strong>
-                              </span>
-                            </label>
-                          ))}
-                          {field.custom && (
-                            <label
-                              className={`approval-option${value === '__custom' ? ' selected' : ''}`}
-                            >
-                              <input
-                                type="radio"
-                                name={id}
-                                value="__custom"
-                                checked={value === '__custom'}
-                                onChange={() =>
-                                  setValues((current) => ({ ...current, [field.key]: '__custom' }))
-                                }
-                              />
-                              <span className="approval-option-indicator" />
-                              <span className="approval-option-copy">
-                                <strong>Other…</strong>
-                              </span>
-                            </label>
-                          )}
-                        </div>
-                        {field.custom && value === '__custom' && (
-                          <input
-                            aria-label={`${field.title} custom answer`}
-                            required
-                            value={customValues[field.key] ?? ''}
-                            onChange={(event) =>
-                              setCustomValues((current) => ({
-                                ...current,
-                                [field.key]: event.target.value,
-                              }))
-                            }
-                          />
-                        )}
-                      </>
-                    ) : (
-                      <input
-                        id={id}
-                        type={
-                          field.type === 'integer' || field.type === 'number' ? 'number' : 'text'
-                        }
-                        required={field.required}
-                        value={String(value ?? '')}
-                        onChange={(event) =>
-                          setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                        }
-                      />
-                    )}
-                  </div>
-                );
-              })
-          )}
-          {answerError && <p className="error-text">{answerError}</p>}
-          <button
-            className="button button-primary"
-            type="submit"
-            disabled={pending || (fields.length > 0 && missingRequired)}
-          >
-            Submit answer
-          </button>
-        </form>
-      )}
-    </section>
   );
 }
 
@@ -655,8 +405,15 @@ export function SessionPage({
   awaitingSince,
   expectedPrompt = '',
   onFirstResponse,
-  allowMessage = false,
+  allowMessage = true,
   onSessionMetadata,
+  onAgentStateChange,
+  onApplyAgentDescription,
+  onApplyAgentChecklist,
+  showStopControl = true,
+  quickPrompts = [],
+  modelSelector,
+  messageModel,
 }: {
   sessionId: string;
   embedded?: boolean;
@@ -666,17 +423,45 @@ export function SessionPage({
   onFirstResponse?: () => void;
   allowMessage?: boolean;
   onSessionMetadata?: (provider: string, model?: string) => void;
+  onAgentStateChange?: (state: {
+    executionStatus: string;
+    pendingApprovals: number;
+    activeSubagents: number;
+  }) => void;
+  onApplyAgentDescription?: (response: string) => void;
+  onApplyAgentChecklist?: (items: string[]) => void;
+  showStopControl?: boolean;
+  quickPrompts?: string[];
+  modelSelector?: ReactNode;
+  messageModel?: { providerId: string; modelId: string; variant?: string } | undefined;
 }) {
   const queryClient = useQueryClient();
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [messageDraft, setMessageDraft] = useState('');
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const conversationFeedRef = useRef<HTMLDivElement>(null);
+  const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const nearBottomRef = useRef(true);
   const context = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => apiClient.getSessionContext(sessionId),
   });
   const taskId = context.data?.task.id;
+  const sessionKey = context.data?.session.id;
+  const models = useQuery({
+    queryKey: ['models', taskId],
+    queryFn: () => apiClient.listModels(taskId as string),
+    enabled: !modelSelector && Boolean(taskId),
+  });
+  const selectedModelPayload = selectedModel
+    ? (() => {
+        const [providerId, ...modelIdParts] = selectedModel.split('/');
+        const modelId = modelIdParts.join('/');
+        return providerId && modelId ? { providerId, modelId } : undefined;
+      })()
+    : undefined;
   const approvals = useQuery({
     queryKey: ['approvals', sessionId],
     queryFn: () => apiClient.listSessionApprovals(sessionId),
@@ -686,9 +471,11 @@ export function SessionPage({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
   });
   const send = useMutation({
-    mutationFn: () => apiClient.sendMessage(sessionId, messageDraft.trim()),
+    mutationFn: () =>
+      apiClient.sendMessage(sessionId, messageDraft.trim(), messageModel ?? selectedModelPayload),
     onSuccess: async () => {
       setMessageDraft('');
+      if (messageTextareaRef.current) messageTextareaRef.current.style.height = 'auto';
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
         queryClient.invalidateQueries({ queryKey: ['task', taskId] }),
@@ -747,11 +534,14 @@ export function SessionPage({
           void queryClient.invalidateQueries({ queryKey: ['action-required'] });
         }
         if (
+          event.eventType === 'session.execution.started' ||
           event.eventType === 'session.idle' ||
           event.eventType === 'session.error' ||
           event.eventType === 'session.execution.succeeded' ||
           event.eventType === 'session.execution.failed' ||
-          event.eventType === 'session.execution.interrupted'
+          event.eventType === 'session.execution.interrupted' ||
+          event.eventType === 'session.execution.stopped' ||
+          event.eventType === 'session.execution.cancelled'
         ) {
           void Promise.all([
             queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
@@ -771,11 +561,32 @@ export function SessionPage({
   }, [queryClient, sessionId, taskId]);
 
   const turns = useMemo(() => groupProviderEvents(events.map(toProviderEvent)), [events]);
+  const activeSubagentCount = runningSubagentCount(turns);
   useEffect(() => {
     if (!context.data) return;
     const model = [...turns].reverse().find((turn) => turn.model)?.model;
     onSessionMetadata?.(context.data.session.provider, model);
   }, [context.data, onSessionMetadata, turns]);
+  const latestCompletedAssistantId = [...turns]
+    .reverse()
+    .find((turn) => turn.role === 'assistant' && turn.status === 'completed')?.id;
+  const latestAssistantTurn = [...turns].reverse().find((turn) => turn.role === 'assistant');
+  useEffect(() => {
+    if (!context.data) return;
+    onAgentStateChange?.({
+      executionStatus: activeSubagentCount > 0 ? 'running' : context.data.execution.status,
+      pendingApprovals: approvals.data?.length ?? 0,
+      activeSubagents: activeSubagentCount,
+    });
+  }, [activeSubagentCount, approvals.data, context.data, onAgentStateChange]);
+  useEffect(() => {
+    if (!context.isError) return;
+    onAgentStateChange?.({
+      executionStatus: 'session_error',
+      pendingApprovals: approvals.data?.length ?? 0,
+      activeSubagents: 0,
+    });
+  }, [approvals.data, context.isError, onAgentStateChange]);
   const permissionApprovals =
     approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
   const decisionApprovals =
@@ -819,7 +630,7 @@ export function SessionPage({
     if (turns.length === 0 || !prompt.trim()) return;
     const feed = conversationFeedRef.current;
     if (!feed) return;
-    const scrollContainer = conversationScrollContainer(feed, embedded);
+    const scrollContainer = feed;
     const normalizedPrompt = prompt.trim().replace(/\s+/g, ' ');
     const matchingTurn = turns.reduce<ConversationTurn | undefined>(
       (lastMatch, turn) =>
@@ -842,35 +653,169 @@ export function SessionPage({
       const top = message.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
       scrollContainer.scrollTo({ top: scrollContainer.scrollTop + top, behavior: 'auto' });
     }
-  }, [awaitingAgentResponse, awaitingSince, embedded, expectedPrompt, turns]);
+  }, [awaitingAgentResponse, awaitingSince, expectedPrompt, turns]);
 
   useEffect(() => {
     const feed = conversationFeedRef.current;
     if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
-    const frame = requestAnimationFrame(() => {
-      scrollConversationToBottom(feed, embedded);
+    // Preserve an older reading position. Streaming updates may change turn height many
+    // times; only keep the viewport pinned when the user was already at the bottom.
+    if (!nearBottomRef.current) {
+      setShowJumpToBottom(true);
+      return;
+    }
+    let secondFrame = 0;
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => scrollConversationToBottom(feed, embedded));
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(firstFrame);
+      cancelAnimationFrame(secondFrame);
+    };
   }, [approvals.data, awaitingAgentResponse, embedded, turns]);
 
+  useEffect(() => {
+    const feed = conversationFeedRef.current;
+    if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (nearBottomRef.current) scrollConversationToBottom(feed, embedded);
+    });
+    observer.observe(feed);
+    for (const child of Array.from(feed.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [approvals.data?.length, awaitingAgentResponse, embedded, turns.length]);
+
+  useEffect(() => {
+    if (!sessionKey) return;
+    const feed = conversationFeedRef.current;
+    if (!feed) return;
+    const updateScrollPosition = () => {
+      const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 80;
+      nearBottomRef.current = nearBottom;
+      if (nearBottom) setShowJumpToBottom(false);
+    };
+    feed.addEventListener('scroll', updateScrollPosition, { passive: true });
+    updateScrollPosition();
+    return () => feed.removeEventListener('scroll', updateScrollPosition);
+  }, [sessionKey]);
+
   if (context.isPending)
-    return (
+    return embedded ? (
+      <div className="task-agent-state" role="status" aria-live="polite">
+        Loading active session…
+      </div>
+    ) : (
       <main className="page-shell">
         <div className="state-panel">Loading session…</div>
       </main>
     );
-  if (context.isError)
-    return (
+  if (context.isError) {
+    const errorState = (
+      <div className="task-agent-state error-panel" role="alert">
+        <strong>Could not load session.</strong>
+        <span>{context.error.message}</span>
+        <button
+          type="button"
+          className="button button-quiet button-compact"
+          onClick={() => void context.refetch()}
+        >
+          Retry
+        </button>
+      </div>
+    );
+    return embedded ? (
+      errorState
+    ) : (
       <main className="page-shell">
-        <div className="state-panel error-panel">
-          Could not load session. {context.error.message}
-        </div>
+        <div className="state-panel error-panel">{errorState}</div>
       </main>
     );
+  }
+  const terminalEventTypes = new Set([
+    'session.idle',
+    'session.error',
+    'session.execution.succeeded',
+    'session.execution.failed',
+    'session.execution.interrupted',
+    'session.execution.stopped',
+    'session.execution.cancelled',
+  ]);
+  const latestLifecycleEvent = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.eventType === 'session.execution.started' || terminalEventTypes.has(event.eventType),
+    );
+  const latestTerminalEvent = [...events]
+    .reverse()
+    .find((event) => terminalEventTypes.has(event.eventType));
+  const latestLifecycleEventIsTerminal = Boolean(
+    latestLifecycleEvent && terminalEventTypes.has(latestLifecycleEvent.eventType),
+  );
+  const hasConversationActivityAfterTerminal = latestTerminalEvent
+    ? events.some(
+        (event) =>
+          event.id > latestTerminalEvent.id &&
+          (event.eventType.startsWith('message.') ||
+            event.eventType.startsWith('session.tool.') ||
+            event.eventType === 'session.execution.started'),
+      )
+    : true;
+  const latestAssistantTurnIsStreaming =
+    latestAssistantTurn?.status === 'streaming' && hasConversationActivityAfterTerminal;
+  const isTaskInReview = context.data.task.status === 'review';
   const isRunning =
-    context.data.execution.status === 'running' || context.data.execution.status === 'starting';
-  const currentModel =
-    [...turns].reverse().find((turn) => turn.model)?.model ?? context.data.session.provider;
+    !isTaskInReview &&
+    (latestLifecycleEvent?.eventType === 'session.execution.started' ||
+      latestAssistantTurnIsStreaming ||
+      (!latestLifecycleEventIsTerminal &&
+        (['running', 'starting'].includes(context.data.execution.status) ||
+          activeSubagentCount > 0)));
+  const canSendFollowUp = context.data.session.provider === 'opencode';
+  const terminalStatus = isTaskInReview
+    ? 'review'
+    : (latestTerminalEvent?.eventType ?? context.data.execution.status);
+  const sessionStatusLabel = isRunning
+    ? 'Agent working'
+    : [
+          'stopped',
+          'session.execution.stopped',
+          'session.execution.cancelled',
+          'session.execution.interrupted',
+        ].includes(terminalStatus)
+      ? 'Stopped · Ready for follow-up'
+      : ['failed', 'error', 'session.error', 'session.execution.failed'].includes(terminalStatus)
+        ? 'Failed · Ready for follow-up'
+        : [
+              'completed',
+              'succeeded',
+              'success',
+              'idle',
+              'review',
+              'session.idle',
+              'session.execution.succeeded',
+            ].includes(terminalStatus)
+          ? 'Completed · Ready for follow-up'
+          : 'Ready for follow-up';
+  const currentModel = [...turns].reverse().find((turn) => turn.model)?.model ?? '';
+  const currentModelLabel = currentModel || context.data.session.provider;
+  const currentModelParts = currentModel.split(' · ');
+  const currentModelValue =
+    currentModelParts.length > 1
+      ? `${currentModelParts[0]}/${currentModelParts.slice(1).join(' · ')}`
+      : '';
+  const effectiveModelValue = selectedModel ?? currentModelValue;
+  const selectedModelOption = models.data?.find(
+    (model) => `${model.providerId}/${model.id}` === effectiveModelValue,
+  );
+  const effectiveModelLabel = selectedModelOption
+    ? `${selectedModelOption.name} · ${selectedModelOption.providerId}`
+    : selectedModel === null
+      ? currentModel || 'Provider default'
+      : effectiveModelValue
+        ? effectiveModelValue.replace('/', ' · ')
+        : 'Provider default';
   return (
     <main className={`page-shell session-shell${embedded ? ' embedded-session' : ''}`}>
       {!embedded && (
@@ -887,7 +832,7 @@ export function SessionPage({
             <a className="topbar-settings-link mobile-only" href="/settings">
               Settings
             </a>
-            <NotificationBell />
+            <NotificationBell currentSessionId={sessionId} />
           </div>
         </header>
       )}
@@ -906,8 +851,11 @@ export function SessionPage({
                 </p>
               )}
               <h1>{context.data.session.title}</h1>
+              <p className="session-status-label" role="status" aria-live="polite">
+                {sessionStatusLabel}
+              </p>
             </div>
-            {isRunning && (
+            {showStopControl && isRunning && (
               <button
                 className="button button-quiet"
                 type="button"
@@ -919,7 +867,11 @@ export function SessionPage({
             )}
           </div>
         ) : null}
-        <div className="conversation-feed" aria-live="polite" ref={conversationFeedRef}>
+        <div
+          className={`conversation-feed${embedded ? ' task-conversation-scroll' : ''}`}
+          aria-live="polite"
+          ref={conversationFeedRef}
+        >
           {turns.every(
             (turn) =>
               !turn.parts.some(
@@ -931,7 +883,28 @@ export function SessionPage({
               ),
           ) && <div className="state-panel">Waiting for the agent to respond…</div>}
           {turns.map((turn) => (
-            <TurnView key={turn.id} turn={turn} />
+            <TurnView
+              key={turn.id}
+              turn={
+                activeSubagentCount > 0 &&
+                turn.parts.some(
+                  (part) =>
+                    part.type === 'tool' &&
+                    isSubagentTool(part.toolName) &&
+                    ['running', 'in_progress', 'working'].includes(
+                      (part.toolState ?? '').toLowerCase(),
+                    ),
+                )
+                  ? { ...turn, status: 'streaming' }
+                  : turn
+              }
+              {...(turn.id === latestCompletedAssistantId && onApplyAgentDescription
+                ? { onApplyDescription: onApplyAgentDescription }
+                : {})}
+              {...(turn.id === latestCompletedAssistantId && onApplyAgentChecklist
+                ? { onApplyChecklist: onApplyAgentChecklist }
+                : {})}
+            />
           ))}
           {awaitingAgentResponse && (
             <div
@@ -954,7 +927,7 @@ export function SessionPage({
                   <span>{permissionApprovals.length} pending</span>
                 </div>
                 <button
-                  className="button button-primary"
+                  className="button button-quiet approval-bulk-action"
                   type="button"
                   disabled={resolve.isPending || allowAll.isPending}
                   onClick={() =>
@@ -986,6 +959,18 @@ export function SessionPage({
               )}
             </section>
           )}
+          {approvals.isError && (
+            <div className="approval-load-error" role="alert">
+              <span>Could not load pending requests. {approvals.error.message}</span>
+              <button
+                type="button"
+                className="button button-quiet button-compact"
+                onClick={() => void approvals.refetch()}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {decisionApprovals.map((approval) => (
             <ApprovalCard
               key={approval.id}
@@ -998,34 +983,87 @@ export function SessionPage({
             <p className="error-text">Approval failed: {resolve.error.message}</p>
           )}
         </div>
-        {embedded && allowMessage && (
-          <form
-            className="embedded-session-composer task-composer task-action-bar"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (messageDraft.trim() && !send.isPending) send.mutate();
+        {showJumpToBottom && (
+          <button
+            type="button"
+            className="conversation-jump-to-bottom"
+            onClick={() => {
+              const feed = conversationFeedRef.current;
+              if (feed) scrollConversationToBottom(feed, embedded);
+              nearBottomRef.current = true;
+              setShowJumpToBottom(false);
             }}
           >
+            Jump to latest ↓
+          </button>
+        )}
+        {embedded && activeSubagentCount > 0 && (
+          <div className="running-subagent-indicator" role="status" aria-live="polite">
+            <span className="running-subagent-indicator-dot" aria-hidden="true" />
+            {activeSubagentCount} {activeSubagentCount === 1 ? 'subagent' : 'subagents'} running
+          </div>
+        )}
+        {allowMessage && (
+          <form
+            className={`session-composer task-composer task-action-bar${embedded ? ' embedded-session-composer' : ''}`}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (messageDraft.trim() && !send.isPending && canSendFollowUp) send.mutate();
+            }}
+          >
+            {quickPrompts.length > 0 && (
+              <div className="agent-quick-prompts" role="toolbar" aria-label="Suggested prompts">
+                {quickPrompts.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    onClick={() => setMessageDraft(prompt)}
+                    disabled={!canSendFollowUp || send.isPending}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+            )}
             <textarea
               id={`session-message-${sessionId}`}
+              ref={messageTextareaRef}
               aria-label="Message the agent"
               rows={1}
               value={messageDraft}
-              onChange={(event) => setMessageDraft(event.target.value)}
+              onChange={(event) => {
+                setMessageDraft(event.target.value);
+                event.currentTarget.style.height = 'auto';
+                event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 112)}px`;
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  if (messageDraft.trim() && !send.isPending) send.mutate();
+                  if (messageDraft.trim() && !send.isPending && canSendFollowUp) send.mutate();
                 }
               }}
               placeholder="Steer the agent or add context…"
-              disabled={send.isPending || !isRunning}
+              disabled={send.isPending || !canSendFollowUp}
             />
             <div className="embedded-session-composer-actions task-composer-toolbar">
-              <span className="task-composer-context" title={`Current model · ${currentModel}`}>
-                {currentModel}
-              </span>
-              {isRunning && (
+              {modelSelector ??
+                (canSendFollowUp && models.isSuccess ? (
+                  <ModelCombobox
+                    models={models.data}
+                    value={effectiveModelValue}
+                    label={effectiveModelLabel}
+                    onChange={setSelectedModel}
+                    ariaLabel={`Model for follow-up: ${effectiveModelLabel}`}
+                  />
+                ) : (
+                  <span
+                    className="task-composer-context"
+                    title={`Current model · ${currentModelLabel}`}
+                  >
+                    {currentModelLabel}
+                  </span>
+                ))}
+              {embedded && showStopControl && isRunning && (
                 <button
                   className="button button-quiet button-compact"
                   type="button"
@@ -1040,13 +1078,20 @@ export function SessionPage({
                 type="submit"
                 aria-label="Send message"
                 title="Send message (Enter)"
-                disabled={!messageDraft.trim() || send.isPending || !isRunning}
+                disabled={!messageDraft.trim() || send.isPending || !canSendFollowUp}
               >
                 {send.isPending ? '…' : <ArrowUp size={16} />}
               </button>
             </div>
+            {!canSendFollowUp && (
+              <p className="session-composer-hint" role="status">
+                This provider does not support follow-up messages in ForgeLane.
+              </p>
+            )}
             {send.isError && (
-              <p className="error-text">Could not send message: {send.error.message}</p>
+              <p className="error-text" role="alert">
+                Could not send message: {send.error.message}
+              </p>
             )}
           </form>
         )}
