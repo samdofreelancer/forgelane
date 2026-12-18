@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectLabel, Task } from '../../lib/api-client';
 import { TaskDetailsDrawer } from './task-details-drawer';
@@ -68,6 +68,8 @@ describe('task details drawer', () => {
   });
 
   it('closes on Escape and keeps the full task workspace link available', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
     const onClose = vi.fn();
     render(<TaskDetailsDrawer task={task} labels={[]} onClose={onClose} onSaved={vi.fn()} />);
     expect(screen.getByRole('link', { name: /open task workspace/i }).getAttribute('href')).toBe(
@@ -75,5 +77,72 @@ describe('task details drawer', () => {
     );
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('retains unsaved edits after a failed PATCH and permits retry', async () => {
+    const updated = { ...task, title: 'Retry saved title' };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Write failed' }), { status: 500 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(updated), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onSaved = vi.fn();
+    render(<TaskDetailsDrawer task={task} labels={labels} onClose={vi.fn()} onSaved={onSaved} />);
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Retry saved title' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Write failed');
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Retry saved title');
+    expect(onSaved).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ title: 'Retry saved title' })));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not PATCH when the user cancels unsaved edits', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const onClose = vi.fn();
+    render(<TaskDetailsDrawer task={task} labels={labels} onClose={onClose} onSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Discard this title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('disables Save while the PATCH request is pending', async () => {
+    let resolveRequest!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveRequest = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<TaskDetailsDrawer task={task} labels={labels} onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect((screen.getByRole('button', { name: /saving/i }) as HTMLButtonElement).disabled).toBe(true);
+    resolveRequest(new Response(JSON.stringify(task), { status: 200 }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  });
+
+  it('traps keyboard focus, closes on Escape and restores focus to the opener', () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <TaskDetailsDrawer task={task} labels={[]} onClose={onClose} onSaved={vi.fn()} />,
+    );
+    const closeButton = screen.getByRole('button', { name: 'Close task details' });
+    expect(document.activeElement).toBe(closeButton);
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /save/i }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 });

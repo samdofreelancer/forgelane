@@ -40,6 +40,15 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     createdAt: '2026-12-17T00:00:00.000Z',
     updatedAt: '2026-12-17T00:00:00.000Z',
   };
+  let createdTask: typeof task | null = null;
+  let createConfirmed = false;
+  let createRequests = 0;
+  let taskUpdates = 0;
+  const overflowTasks = Array.from({ length: 14 }, (_, index) => ({
+    ...task,
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index + 1).padStart(12, '0')}`,
+    title: `Overflow lane task ${index + 1}`,
+  }));
   let executionStarts = 0;
 
   await page.route('**/api/**', async (route) => {
@@ -60,7 +69,26 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
           updatedAt: task.updatedAt,
         },
       ]);
-    if (path === `/api/projects/${projectId}/tasks` && method === 'GET') return json([task]);
+    if (path === `/api/projects/${projectId}/tasks` && method === 'GET')
+      return json([task, ...overflowTasks, ...(createdTask ? [createdTask] : [])]);
+    if (path === `/api/projects/${projectId}/tasks` && method === 'POST') {
+      createRequests += 1;
+      const body = request.postDataJSON() as { title: string; description?: string };
+      createdTask = {
+        ...task,
+        id: '99999999-9999-4999-8999-999999999999',
+        title: body.title,
+        description: body.description ?? null,
+        checklist: [],
+        labels: [],
+        dueDate: null,
+        status: 'open',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      createConfirmed = true;
+      return json(createdTask, 201);
+    }
     if (path === `/api/projects/${projectId}/labels` && method === 'GET') return json(labels);
     if (path === `/api/projects/${projectId}/labels` && method === 'POST') {
       const body = request.postDataJSON() as { name: string; color: string };
@@ -84,6 +112,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     }
     if (path === `/api/tasks/${taskId}` && method === 'GET') return json(task);
     if (path === `/api/tasks/${taskId}` && method === 'PATCH') {
+      taskUpdates += 1;
       const body = request.postDataJSON() as {
         title?: string;
         description?: string | null;
@@ -118,11 +147,36 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     return json({ error: `Unhandled E2E API request: ${method} ${path}` }, 500);
   });
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/projects/${projectId}/board`);
   await expect(
     page.getByRole('button', { name: /Open task Implement board metadata/ }),
   ).toBeVisible();
+
+  await page.getByRole('button', { name: /New task/i }).click();
+  await page.getByLabel('Task title').fill('Created through board dialog');
+  await page.getByLabel('Description').fill('Server-confirmed create flow');
+  await page.getByRole('button', { name: 'Create task' }).click();
+  await expect(page.getByRole('status')).toContainText('created in Open');
+  await expect(page.getByRole('button', { name: /Open task Created through board dialog/ })).toBeVisible();
+  expect(createConfirmed).toBe(true);
+
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByRole('dialog', { name: 'Create task' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('dialog', { name: 'Create task' })).toBeHidden();
+  expect(createRequests).toBe(1);
+
+  const labelsSummary = page
+    .getByRole('region', { name: 'Board filters' })
+    .locator('summary')
+    .filter({ hasText: 'Labels' });
+  await labelsSummary.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Filter by labels')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Filter by labels')).toBeHidden();
+  await expect(labelsSummary).toBeFocused();
 
   await page
     .getByRole('region', { name: 'Board filters' })
@@ -159,17 +213,71 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   await expect(
     page.getByRole('button', { name: /Open task Implement persisted board metadata/ }),
   ).toBeVisible();
+  await page.locator('.board-active-filters').getByRole('button', { name: /Bug/ }).click();
+  await expect(page.locator('.board-active-filters').getByRole('button', { name: /Bug/ })).toHaveCount(0);
   await page.getByRole('region', { name: 'Board filters' }).locator('summary').click();
   await page.getByRole('button', { name: 'Clear filters' }).click();
 
+  await page.getByLabel('Sort Open tasks').selectOption('title');
+  await expect(page.locator('.kanban-column-open .task-list .task-card').first()).toContainText('Created through board dialog');
+  await page.getByLabel('Sort Open tasks').selectOption('default');
+  expect(taskUpdates).toBe(1);
+
   await page.reload();
+  await expect(page.getByRole('button', { name: /Open task Created through board dialog/ })).toBeVisible();
   await expect(
     page.getByRole('button', { name: /Open task Implement persisted board metadata/ }),
   ).toBeVisible();
-  const boardOverflow = await page
+  const desktopBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
-  expect(boardOverflow).toBe(true);
+  expect(desktopBoardOverflow).toBe(false);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth)).toBe(true);
+
+  const laneCanScrollVertically = await page
+    .locator('.kanban-column-open .task-list')
+    .evaluate((list) => list.scrollHeight > list.clientHeight);
+  expect(laneCanScrollVertically).toBe(true);
+
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const tabletBoardOverflow = await page
+    .locator('.kanban-board')
+    .evaluate((board) => board.scrollWidth > board.clientWidth);
+  expect(tabletBoardOverflow).toBe(true);
+  const tabletColumnWidth = await page
+    .locator('.kanban-column-open')
+    .evaluate((column) => column.getBoundingClientRect().width);
+  expect(tabletColumnWidth).toBeGreaterThanOrEqual(200);
+  const tabletHeaderDoesNotOverlap = await page.locator('.kanban-column-open .column-heading').evaluate((header) => {
+    const title = header.querySelector('h2')?.getBoundingClientRect();
+    const sort = header.querySelector('.column-sort-label')?.getBoundingClientRect();
+    return Boolean(title && sort && title.right <= sort.left);
+  });
+  expect(tabletHeaderDoesNotOverlap).toBe(true);
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth > board.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileBoardOverflow = await page
+    .locator('.kanban-board')
+    .evaluate((board) => board.scrollWidth > board.clientWidth);
+  expect(mobileBoardOverflow).toBe(true);
+  const mobileColumnWidth = await page
+    .locator('.kanban-column-open')
+    .evaluate((column) => column.getBoundingClientRect().width);
+  expect(mobileColumnWidth).toBeGreaterThanOrEqual(200);
+
+  await updatedCard.click();
+  const mobileDrawer = page.getByRole('dialog', { name: 'Edit card' });
+  await expect(mobileDrawer).toBeVisible();
+  const drawerWidth = await mobileDrawer.evaluate((drawer) => drawer.getBoundingClientRect().width);
+  expect(drawerWidth).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Escape');
+  await expect(mobileDrawer).toBeHidden();
 
   await page.getByRole('button', { name: /Open task Implement persisted board metadata/ }).click();
   await page.getByRole('link', { name: /Open task workspace/ }).click();

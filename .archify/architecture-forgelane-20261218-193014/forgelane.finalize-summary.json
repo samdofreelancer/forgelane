@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\candidate.json",
+    "sha256": "396635ba931b15af153b36af180c0267d1d9ca00c1091b8c1b1d14a484d56a3a",
+    "bytes": 5493
+  },
+  "artifact": {
+    "path": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\forgelane.html",
+    "sha256": "a64b167b8a2e197153171ee1ae5953b05200adef32806e16f5cd6c5e39ccc2b1",
+    "bytes": 845962
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [
+    {
+      "code": "i18n/locale-fallback",
+      "severity": "warning",
+      "message": "meta.locale \"vi\" has no bundled catalog and no usable meta.translations; the Viewer chrome and <html lang> fall back to English.",
+      "subject": {
+        "diagramType": "architecture",
+        "path": "/meta/locale"
+      },
+      "evidence": {
+        "locale": "vi",
+        "bundledLocales": [
+          "en",
+          "zh-CN",
+          "zh-TW",
+          "es",
+          "ko",
+          "ar"
+        ]
+      },
+      "supportedFixes": [
+        "Supply meta.translations for this locale.",
+        "Use a bundled locale: en, zh-CN, zh-TW, es, ko, ar."
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 1,
+    "shown": 1,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\forgelane.finalize.json",
+    "summaryReceipt": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\forgelane.finalize-summary.json",
+    "browserCheckReceipt": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\forgelane.browser-check.json"
+  },
+  "update": {
+    "status": "update_available",
+    "installedVersion": "3.2.0",
+    "availableVersion": "3.3.5",
+    "releaseNotes": "https://github.com/tt-a1i/archify/releases/tag/v3.3.5",
+    "severity": "normal",
+    "summary": "Fixes the macOS Chrome disk leak in visual-check, speeds up Architecture routing ~28%, adds Thai locale, and ships Light-DOM Explainer and layout updates.",
+    "checkedAt": "2026-12-18T12:30:52.573Z",
+    "source": "network",
+    "noticeRequired": true,
+    "noticeText": "Archify update: 3.2.0 → 3.3.5. A newer release is available. Release notes: https://github.com/tt-a1i/archify/releases/tag/v3.3.5. Would you like me to update Archify?",
+    "eventKey": "archify@sha256:9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 8281,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "layoutReviewRecommendation": {
+    "action": "inspect-leading-space",
+    "evidence": {
+      "measured": true,
+      "emptyTopPx": 256,
+      "emptyTopRatio": 0.331,
+      "occupiedTop": 256,
+      "viewBoxTop": 0,
+      "canvasHeight": 774,
+      "typicalNodeHeight": 66,
+      "reviewSuggested": true
+    },
+    "reason": "Measured content, including routes and labels, leaves a large empty area above the diagram. This is a composition suggestion, not a failed gate.",
+    "repair": "Check whether that leading space is intentional. If not, reposition the connected scene nearer the canvas origin while retaining room for its actual boundaries, labels and return routes. Preserve all meaning and user-fixed geometry, then rerun finalize. No screenshot is required."
+  }
+}

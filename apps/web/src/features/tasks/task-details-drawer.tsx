@@ -28,7 +28,9 @@ export function TaskDetailsDrawer({
   const [error, setError] = useState<string | null>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
+  const savingRef = useRef(saving);
   onCloseRef.current = onClose;
+  savingRef.current = saving;
 
   useEffect(() => {
     const previousFocus =
@@ -37,7 +39,7 @@ export function TaskDetailsDrawer({
     drawer?.querySelector<HTMLElement>('input, textarea, button, a')?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onCloseRef.current();
+        if (!savingRef.current) onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !drawer) return;
@@ -96,14 +98,7 @@ export function TaskDetailsDrawer({
   }
 
   return (
-    {/* biome-ignore lint/a11y/noStaticElementInteractions: The backdrop closes the dialog only when its own surface is clicked. */}
-    <div
-      className="task-drawer-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <div className="task-drawer-backdrop" role="presentation">
       <aside
         ref={drawerRef}
         className="task-details-drawer"
@@ -122,6 +117,7 @@ export function TaskDetailsDrawer({
             type="button"
             aria-label="Close task details"
             onClick={onClose}
+            disabled={saving}
           >
             <X size={17} />
           </button>
@@ -245,7 +241,7 @@ export function TaskDetailsDrawer({
             <a href={`/tasks/${task.id}`} className="task-drawer-open-link">
               Open task workspace <ExternalLink size={13} />
             </a>
-            <button type="button" className="button button-quiet" onClick={onClose}>
+            <button type="button" className="button button-quiet" onClick={onClose} disabled={saving}>
               Cancel
             </button>
             <button

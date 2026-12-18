@@ -29,7 +29,17 @@ export function BoardToolbar({
           placeholder="Search tasks…"
         />
       </label>
-      <details className="board-filter-menu" ref={labelMenuRef}>
+      <details
+        className="board-filter-menu"
+        ref={labelMenuRef}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && labelMenuRef.current?.open) {
+            event.preventDefault();
+            labelMenuRef.current.open = false;
+            labelMenuRef.current.querySelector('summary')?.focus();
+          }
+        }}
+      >
         <summary>
           <Filter size={14} /> Labels
           {filters.labelIds.length > 0 ? ` (${filters.labelIds.length})` : ''}
@@ -101,7 +111,7 @@ export function BoardToolbar({
           <option value="none">No due date</option>
         </select>
       </label>
-      <span className="board-result-count">
+      <span className="board-result-count" aria-live="polite" aria-atomic="true">
         {resultCount} {resultCount === 1 ? 'card' : 'cards'}
       </span>
       {active && (
@@ -114,7 +124,7 @@ export function BoardToolbar({
         </button>
       )}
       {active && (
-        <div className="board-active-filters" role="group" aria-label="Active filters">
+        <section className="board-active-filters" aria-label="Active filters">
           {filters.search.trim() && (
             <button type="button" onClick={() => onChange({ ...filters, search: '' })}>
               Search: {filters.search.trim()} <X size={11} />
@@ -136,7 +146,7 @@ export function BoardToolbar({
               Due: {filters.dueDate} <X size={11} />
             </button>
           )}
-        </div>
+        </section>
       )}
     </section>
   );

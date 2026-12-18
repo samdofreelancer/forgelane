@@ -31,6 +31,7 @@ export interface ActionRequiredItem {
   sessionTitle: string;
   kind: 'permission' | 'decision';
   title: string;
+  payload: unknown;
   createdAt: string;
 }
 export interface ApprovalItem {

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b7b68bb6-9ab9-4ab5-831f-e5d49afe5ce1",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\candidate.json",
+  "output": "C:\\Users\\ADMIN\\Documents\\working\\forgelane\\.archify\\architecture-forgelane-20261218-193014\\forgelane.html",
+  "specification": {
+    "sha256": "7f9be3c2f9327cb2791df83da14415ede156703c6b0476fa2d5b4bd3d120634c",
+    "bytes": 6739
+  },
+  "artifact": {
+    "sha256": "2ed3bcbdf02eb17c17675589c0489e9b9cd377f3535c17e80ac94606d18b93ea",
+    "bytes": 845950
+  }
+}

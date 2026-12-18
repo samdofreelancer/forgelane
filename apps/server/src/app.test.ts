@@ -426,6 +426,7 @@ describe('HTTP API', () => {
         sessionTitle: 'Implement feature',
         kind: 'permission',
         title: 'bash',
+        payload: { data: { resources: ['src/**'] } },
         createdAt: new Date('2026-12-05T10:00:00.000Z'),
       },
     ] as never);
@@ -435,7 +436,12 @@ describe('HTTP API', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject([
-      { sessionTitle: 'Implement feature', kind: 'permission', title: 'bash' },
+      {
+        sessionTitle: 'Implement feature',
+        kind: 'permission',
+        title: 'bash',
+        payload: { data: { resources: ['src/**'] } },
+      },
     ]);
   });
 

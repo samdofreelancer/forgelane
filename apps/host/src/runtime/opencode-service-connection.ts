@@ -52,9 +52,17 @@ export class OpenCodeServiceConnection {
       status = await this.runner(['service', 'status']);
     }
 
-    const baseUrl = status.match(/https?:\/\/[^\s]+/)?.[0];
+    status = typeof status === 'string' ? status : '';
+    let baseUrl = status.match(/https?:\/\/[^\s]+/)?.[0];
+    if (!baseUrl) {
+      await this.runner(['service', 'start']);
+      status = await this.runner(['service', 'status']);
+      status = typeof status === 'string' ? status : '';
+      baseUrl = status.match(/https?:\/\/[^\s]+/)?.[0];
+    }
     if (!baseUrl) throw new Error('OpenCode service status did not return a server URL');
 
+    baseUrl = baseUrl.replace('0.0.0.0', '127.0.0.1');
     const password = (await this.runner(['service', 'get', 'password'])).trim();
     if (!password) throw new Error('OpenCode service did not provide an authentication password');
 

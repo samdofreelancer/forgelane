@@ -147,7 +147,7 @@ export function BoardPage({ projectId }: { projectId: string }) {
                 Could not load project labels. {labels.error.message}
               </p>
             )}
-            <div className="kanban-board" role="region" aria-label="Project task board">
+            <section className="kanban-board" aria-label="Project task board">
               {columns.map((column) => {
                 const laneTasks = visibleTasks.filter((task) => task.status === column.status);
                 const items = sortBoardTasks(laneTasks, sortByStatus[column.status] ?? 'default');
@@ -212,7 +212,7 @@ export function BoardPage({ projectId }: { projectId: string }) {
                   </section>
                 );
               })}
-            </div>
+            </section>
           </>
         )}
       </section>
