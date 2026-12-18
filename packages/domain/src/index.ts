@@ -6,6 +6,7 @@ export type {
 } from './execution/execution';
 export { createExecution, finishExecution, markExecutionRunning } from './execution/execution';
 export type { Project } from './project/project';
+export type { ProjectLabel } from './project/project-label';
 export type { DomainError, Result } from './result';
 export type { Task, TaskChecklistItem } from './task/task';
 export type { TaskStatus } from './task/task-status';

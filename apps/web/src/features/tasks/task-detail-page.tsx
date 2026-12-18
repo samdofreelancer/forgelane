@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { apiClient } from '../../lib/api-client';
+import { NotificationBell } from '../action-required/notification-bell';
 import { SessionPage } from '../conversation/session-page';
 import { ModelCombobox } from './model-combobox';
+import { TaskDetailsDrawer } from './task-details-drawer';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -35,23 +36,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       return false;
     }
   });
-  const [taskPaneWidth, setTaskPaneWidth] = useState(() => {
-    try {
-      const stored = Number(window.localStorage.getItem(`forgelane:task-pane-width:${taskId}`));
-      return Number.isFinite(stored) && stored >= 30 && stored <= 68 ? stored : 56;
-    } catch {
-      return 56;
-    }
-  });
-  const taskWorkspaceGridRef = useRef<HTMLDivElement>(null);
-  const [isResizingTaskPane, setIsResizingTaskPane] = useState(false);
-  const [taskDetailsCollapsed, setTaskDetailsCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem(`forgelane:task-details-collapsed:${taskId}`) !== 'false';
-    } catch {
-      return true;
-    }
-  });
+  const [showTaskDetails, setShowTaskDetails] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'task' | 'agent'>('task');
   const [descriptionEditing, setDescriptionEditing] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState('');
@@ -65,11 +50,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   useEffect(() => {
     setDescriptionDraft(task.data?.description ?? '');
   }, [task.data?.description]);
-  const project = useQuery({
-    queryKey: ['projects'],
-    queryFn: apiClient.listProjects,
-    select: (projects) => projects.find((item) => item.id === task.data?.projectId),
-    enabled: task.isSuccess,
+  const projectLabels = useQuery({
+    queryKey: ['project-labels', task.data?.projectId],
+    queryFn: () => apiClient.listProjectLabels(task.data?.projectId ?? ''),
+    enabled: Boolean(task.data?.projectId),
   });
   const updateSessionMetadata = useCallback((provider: string, model?: string) => {
     setSessionMetadata((current) =>
@@ -90,16 +74,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       (task.data?.status === 'in_progress' || task.data?.status === 'review') &&
       Boolean(task.data.currentExecutionId),
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        `forgelane:task-details-collapsed:${taskId}`,
-        String(taskDetailsCollapsed),
-      );
-    } catch {
-      // Storage may be unavailable; retain the in-memory preference for this visit.
-    }
-  }, [taskDetailsCollapsed, taskId]);
   const updateTaskPaneCollapsed = (collapsed: boolean) => {
     // Write synchronously in the interaction handler so an immediate reload
     // cannot race a post-render effect.
@@ -110,18 +84,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       // Storage may be unavailable; retain the in-memory preference for this visit.
     }
   };
-  const updateTaskPaneWidth = (nextWidth: number) => {
-    const gridWidth = taskWorkspaceGridRef.current?.getBoundingClientRect().width ?? 0;
-    const maxWidth = gridWidth > 0 ? Math.min(68, ((gridWidth - 366) / gridWidth) * 100) : 68;
-    setTaskPaneWidth(Math.min(maxWidth, Math.max(30, nextWidth)));
-  };
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(`forgelane:task-pane-width:${taskId}`, String(taskPaneWidth));
-    } catch {
-      // Keep the current split for this visit when storage is unavailable.
-    }
-  }, [taskPaneWidth, taskId]);
   const updateAgentPanelCollapsed = (collapsed: boolean) => {
     setAgentPanelCollapsed(collapsed);
     try {
@@ -253,6 +215,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       await queryClient.invalidateQueries({ queryKey: ['tasks', updated.projectId] });
       setDescriptionDraft(updated.description ?? '');
       setDescriptionEditing(false);
+      setChecklistDraft((draft) =>
+        draft.trim() && updated.checklist.some((item) => item.text === draft.trim()) ? '' : draft,
+      );
     },
   });
   const stopAgent = useMutation({
@@ -341,26 +306,60 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     start.isPending ||
     requestChanges.isPending ||
     awaitingAgentResponse;
-  const isAgentError = ['failed', 'error', 'interrupted'].includes(agentState.executionStatus);
+  const isAgentError = ['failed', 'error', 'interrupted', 'stopped', 'session_error'].includes(
+    agentState.executionStatus,
+  );
+  const isSessionLoadError = activeSession.isError && Boolean(task.data.currentExecutionId);
   const agentStatusLabel =
     agentState.activeSubagents > 0
       ? `${agentState.activeSubagents} ${agentState.activeSubagents === 1 ? 'subagent' : 'subagents'} running`
       : agentState.pendingApprovals > 0
         ? 'Waiting for approval'
         : isAgentRunning
-          ? 'Thinking · Running tools'
-          : isAgentError
-            ? 'Execution error'
-            : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
-                task.data.status === 'review' ||
-                task.data.status === 'done'
-              ? 'Completed · Ready for review'
-              : task.data.currentExecutionId
-                ? 'Agent idle'
-                : 'Idle · No execution';
+          ? start.isPending || requestChanges.isPending || awaitingAgentResponse
+            ? 'Starting agent session…'
+            : 'Agent running'
+          : isSessionLoadError || agentState.executionStatus === 'session_error'
+            ? 'Could not load session'
+            : isAgentError
+              ? ['interrupted', 'stopped'].includes(agentState.executionStatus)
+                ? 'Agent stopped'
+                : 'Execution error'
+              : task.data.status === 'done'
+                ? 'Approved · Done'
+                : task.data.status === 'monitoring'
+                  ? 'Monitoring'
+                  : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+                      task.data.status === 'review'
+                    ? 'Completed · Ready for review'
+                    : task.data.currentExecutionId
+                      ? activeSession.isPending
+                        ? 'Loading active session…'
+                        : activeSession.data?.session
+                          ? 'Agent idle'
+                          : 'No active agent session'
+                      : 'No active agent session';
+  const agentResponseReady =
+    task.data.status === 'review' ||
+    task.data.status === 'done' ||
+    ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+    ['completed', 'succeeded', 'success'].includes(activeSession.data?.execution.status ?? '');
   return (
     <main className="page-shell task-detail-shell task-workspace-page">
-      <nav className="task-mobile-tabs" aria-label="Task workspace panels">
+      <header className="topbar task-detail-topbar">
+        <a className="brand" href="/projects">
+          <span className="brand-mark">F</span>
+          <span>ForgeLane</span>
+        </a>
+        <div className="topbar-actions">
+          <NotificationBell
+            {...(activeSession.data?.session.id
+              ? { currentSessionId: activeSession.data.session.id }
+              : {})}
+          />
+        </div>
+      </header>
+      <nav id="task-mobile-tabs" className="task-mobile-tabs" aria-label="Task workspace panels">
         <button
           type="button"
           className={mobilePanel === 'task' ? 'active' : ''}
@@ -371,18 +370,18 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
         <button
           type="button"
           className={mobilePanel === 'agent' ? 'active' : ''}
+          aria-label={agentResponseReady ? 'AI Agent, response ready' : 'AI Agent'}
           onClick={() => {
             updateAgentPanelCollapsed(false);
             setMobilePanel('agent');
           }}
         >
           AI Agent
+          {agentResponseReady && <span className="agent-tab-status-dot" aria-hidden="true" />}
         </button>
       </nav>
       <div
-        ref={taskWorkspaceGridRef}
-        className={`task-workspace-grid${agentPanelCollapsed ? ' agent-collapsed' : ''}${taskPaneCollapsed ? ' task-pane-collapsed' : ''}${isResizingTaskPane ? ' is-resizing' : ''}`}
-        style={{ '--task-pane-width': `${taskPaneWidth}%` } as CSSProperties}
+        className={`task-workspace-grid${agentPanelCollapsed ? ' agent-collapsed' : ''}${taskPaneCollapsed ? ' task-pane-collapsed' : ''}`}
       >
         <section
           className={`task-context-panel${mobilePanel === 'task' ? ' mobile-active' : ''}`}
@@ -493,12 +492,14 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               <div className="task-section-heading">
                 <div>
                   <h2 id="task-checklist-heading">Checklist</h2>
+                </div>
+                <div className="task-checklist-summary">
                   <p>
                     {task.data.checklist.filter((item) => item.completed).length} of{' '}
                     {task.data.checklist.length} completed
                   </p>
+                  <span className="task-section-count">{task.data.checklist.length}</span>
                 </div>
-                <span className="task-section-count">{task.data.checklist.length}</span>
               </div>
               {task.data.checklist.length > 0 ? (
                 <ul className="task-checklist">
@@ -533,7 +534,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   event.preventDefault();
                   if (!checklistDraft.trim()) return;
                   addChecklistItems([checklistDraft]);
-                  setChecklistDraft('');
                 }}
               >
                 <input
@@ -555,40 +555,25 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             <section className="task-context-section" aria-labelledby="task-metadata-heading">
               <div className="task-section-heading">
                 <div>
-                  <h2 id="task-metadata-heading">Task details</h2>
-                  <p>
-                    {taskDetailsCollapsed ? 'Metadata hidden' : 'Execution and workspace metadata'}
-                  </p>
+                  <button
+                    type="button"
+                    id="task-metadata-heading"
+                    className="task-details-heading-trigger"
+                    aria-haspopup="dialog"
+                    onClick={() => setShowTaskDetails(true)}
+                  >
+                    Task details
+                  </button>
+                  <p>Edit title, description, due date, labels and checklist.</p>
                 </div>
                 <button
                   type="button"
                   className="task-text-action task-details-toggle"
-                  aria-expanded={!taskDetailsCollapsed}
-                  aria-controls="task-details-metadata"
-                  onClick={() => setTaskDetailsCollapsed((collapsed) => !collapsed)}
+                  onClick={() => setShowTaskDetails(true)}
                 >
-                  {taskDetailsCollapsed ? 'Show details' : 'Hide details'}
+                  Edit details
                 </button>
               </div>
-              {!taskDetailsCollapsed && (
-                <div
-                  className="task-context-meta task-context-meta-grid"
-                  id="task-details-metadata"
-                >
-                  <span>Project · {project.data?.name ?? task.data.projectId.slice(0, 8)}</span>
-                  {project.data?.workspaceId && <span>Workspace · {project.data.workspaceId}</span>}
-                  <span>
-                    Execution ·{' '}
-                    {activeSession.data?.execution.status ?? task.data.status.replace('_', ' ')}
-                  </span>
-                  {sessionMetadata?.provider && <span>Provider · {sessionMetadata.provider}</span>}
-                  {sessionMetadata?.model && <span>Model · {sessionMetadata.model}</span>}
-                  {activeSession.data?.session && (
-                    <span>Session · {activeSession.data.session.title}</span>
-                  )}
-                  <span>Task ID · {task.data.id.slice(0, 8)}</span>
-                </div>
-              )}
             </section>
             {updateTask.isError && (
               <p className="error-text" role="alert">
@@ -597,48 +582,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             )}
           </div>
         </section>
-        <hr
-          className="task-workspace-resize-handle"
-          aria-label="Resize Task pane and AI Agent panel"
-          aria-orientation="vertical"
-          aria-valuemin={30}
-          aria-valuemax={68}
-          aria-valuenow={Math.round(taskPaneWidth)}
-          aria-disabled={taskPaneCollapsed || agentPanelCollapsed}
-          tabIndex={taskPaneCollapsed || agentPanelCollapsed ? -1 : 0}
-          onPointerDown={(event) => {
-            if (taskPaneCollapsed || agentPanelCollapsed || event.button !== 0) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setIsResizingTaskPane(true);
-          }}
-          onPointerMove={(event) => {
-            if (!isResizingTaskPane || taskPaneCollapsed || agentPanelCollapsed) return;
-            const bounds = taskWorkspaceGridRef.current?.getBoundingClientRect();
-            if (!bounds?.width) return;
-            updateTaskPaneWidth(((event.clientX - bounds.left) / bounds.width) * 100);
-          }}
-          onPointerUp={(event) => {
-            if (!isResizingTaskPane) return;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-            setIsResizingTaskPane(false);
-          }}
-          onPointerCancel={() => setIsResizingTaskPane(false)}
-          onKeyDown={(event) => {
-            if (taskPaneCollapsed || agentPanelCollapsed) return;
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault();
-              updateTaskPaneWidth(taskPaneWidth + (event.key === 'ArrowRight' ? 2 : -2));
-            } else if (event.key === 'Home') {
-              event.preventDefault();
-              updateTaskPaneWidth(30);
-            } else if (event.key === 'End') {
-              event.preventDefault();
-              updateTaskPaneWidth(68);
-            }
-          }}
-        />
         <section
           className={`agent-workspace${agentPanelCollapsed ? ' is-collapsed' : ''}${mobilePanel === 'agent' ? ' mobile-active' : ''}`}
           aria-label="AI Agent workspace"
@@ -833,6 +776,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               >
                 {task.data.currentExecutionId && activeSession.data?.session ? (
                   <SessionPage
+                    key={activeSession.data.session.id}
                     sessionId={activeSession.data.session.id}
                     embedded
                     awaitingAgentResponse={awaitingAgentResponse}
@@ -864,10 +808,30 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                       setAwaitingSince(undefined);
                     }}
                   />
-                ) : task.data.currentExecutionId ? (
-                  <p className="muted">Loading the active session…</p>
+                ) : activeSession.isError ? (
+                  <div className="task-agent-state error-panel" role="alert">
+                    <strong>Could not load session.</strong>
+                    <span>{activeSession.error.message}</span>
+                    <button
+                      type="button"
+                      className="button button-quiet button-compact"
+                      onClick={() => void activeSession.refetch()}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : activeSession.isPending && task.data.currentExecutionId ? (
+                  <div className="task-agent-state" role="status" aria-live="polite">
+                    Loading active session…
+                  </div>
                 ) : (
-                  <p className="muted">Waiting for the agent session to start…</p>
+                  <div className="task-agent-state">
+                    <strong>No active agent session.</strong>
+                    <span>
+                      This task has no session attached to its current execution. The task status
+                      has not been changed.
+                    </span>
+                  </div>
                 )}
               </section>
             )}
@@ -879,6 +843,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                 {task.data.currentExecutionId ? (
                   activeSession.data?.session ? (
                     <SessionPage
+                      key={activeSession.data.session.id}
                       sessionId={activeSession.data.session.id}
                       embedded
                       awaitingAgentResponse={awaitingAgentResponse}
@@ -894,13 +859,48 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         setAwaitingSince(undefined);
                       }}
                     />
+                  ) : activeSession.isError ? (
+                    <div className="task-agent-state error-panel" role="alert">
+                      <strong>Could not load session.</strong>
+                      <span>{activeSession.error.message}</span>
+                      <button
+                        type="button"
+                        className="button button-quiet button-compact"
+                        onClick={() => void activeSession.refetch()}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : activeSession.isPending ? (
+                    <div className="task-agent-state" role="status" aria-live="polite">
+                      Loading active session…
+                    </div>
                   ) : (
-                    <p className="muted">Loading the latest session…</p>
+                    <div className="task-agent-state">
+                      <strong>No active agent session.</strong>
+                      <span>
+                        Review remains available. The task lifecycle has not been changed.
+                      </span>
+                    </div>
                   )
                 ) : (
                   <p className="muted">No agent session is attached to this task.</p>
                 )}
               </section>
+            )}
+            {(task.data.status === 'monitoring' || task.data.status === 'done') && (
+              <div className="task-agent-state">
+                <strong>
+                  {task.data.status === 'monitoring'
+                    ? 'Task is being monitored.'
+                    : 'Task completed.'}
+                </strong>
+                <span>
+                  {task.data.status === 'monitoring'
+                    ? 'There is no active agent conversation in this task view. Monitoring status is unchanged.'
+                    : 'The task has been approved. Its completed conversation remains part of execution history.'}
+                </span>
+              </div>
             )}
             {task.data.status === 'review' && (
               <section
@@ -1011,6 +1011,18 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
           </div>
         </section>
       </div>
+      {showTaskDetails && (
+        <TaskDetailsDrawer
+          task={task.data}
+          labels={projectLabels.data ?? []}
+          onClose={() => setShowTaskDetails(false)}
+          onSaved={(updated) => {
+            queryClient.setQueryData(['task', taskId], updated);
+            setShowTaskDetails(false);
+            void queryClient.invalidateQueries({ queryKey: ['tasks', updated.projectId] });
+          }}
+        />
+      )}
     </main>
   );
 }

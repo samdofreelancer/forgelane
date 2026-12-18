@@ -1,6 +1,7 @@
 import {
   createProjectSchema,
   createTaskSchema,
+  projectLabelSchema,
   projectSchema,
   taskSchema,
 } from '@forgelane/contracts';
@@ -8,6 +9,7 @@ import { z } from 'zod';
 export type Project = z.infer<typeof projectSchema>;
 export type Task = z.infer<typeof taskSchema>;
 export type TaskChecklistItem = Task['checklist'][number];
+export type ProjectLabel = z.infer<typeof projectLabelSchema>;
 export interface ProviderModel {
   id: string;
   providerId: string;
@@ -29,6 +31,7 @@ export interface ActionRequiredItem {
   sessionTitle: string;
   kind: 'permission' | 'decision';
   title: string;
+  payload: unknown;
   createdAt: string;
 }
 export interface ApprovalItem {
@@ -97,7 +100,9 @@ export const apiClient = {
   },
   async updateTask(
     taskId: string,
-    input: Partial<Pick<Task, 'title' | 'description' | 'checklist'>>,
+    input: Partial<Pick<Task, 'title' | 'description' | 'checklist' | 'dueDate'>> & {
+      labelIds?: string[];
+    },
   ): Promise<Task> {
     return taskSchema.parse(
       await request<unknown>(`/api/tasks/${taskId}`, {
@@ -105,6 +110,37 @@ export const apiClient = {
         body: JSON.stringify(input),
       }),
     );
+  },
+  async listProjectLabels(projectId: string): Promise<ProjectLabel[]> {
+    return z
+      .array(projectLabelSchema)
+      .parse(await request<unknown>(`/api/projects/${projectId}/labels`));
+  },
+  async createProjectLabel(
+    projectId: string,
+    input: { name: string; color: string },
+  ): Promise<ProjectLabel> {
+    return projectLabelSchema.parse(
+      await request<unknown>(`/api/projects/${projectId}/labels`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    );
+  },
+  async updateProjectLabel(
+    projectId: string,
+    labelId: string,
+    input: { name?: string; color?: string },
+  ): Promise<ProjectLabel> {
+    return projectLabelSchema.parse(
+      await request<unknown>(`/api/projects/${projectId}/labels/${labelId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    );
+  },
+  async deleteProjectLabel(projectId: string, labelId: string): Promise<void> {
+    await request<void>(`/api/projects/${projectId}/labels/${labelId}`, { method: 'DELETE' });
   },
   async listModels(taskId: string): Promise<ProviderModel[]> {
     return request<ProviderModel[]>(`/api/tasks/${taskId}/models`);
@@ -152,7 +188,17 @@ export const apiClient = {
     });
   },
   async approveReview(taskId: string) {
-    return request<Task>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' });
+    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' }));
+  },
+  async transitionTask(
+    taskId: string,
+    command: 'reopen_task' | 'manual_move',
+    targetStatus?: Task['status'],
+  ) {
+    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/transitions`, {
+      method: 'POST',
+      body: JSON.stringify({ command, ...(targetStatus ? { targetStatus } : {}) }),
+    }));
   },
   async requestChanges(
     taskId: string,

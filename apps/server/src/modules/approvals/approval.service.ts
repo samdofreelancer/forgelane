@@ -50,6 +50,7 @@ export class ApprovalService {
       sessionTitle,
       kind: approval.kind,
       title: approval.title,
+      payload: approval.payload,
       createdAt: approval.createdAt,
     }));
   }

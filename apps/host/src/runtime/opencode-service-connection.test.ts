@@ -31,6 +31,20 @@ describe('OpenCode shared service connection', () => {
     expect(runCli).toHaveBeenNthCalledWith(2, ['service', 'start']);
   });
 
+  it('starts the shared service when status resolves without a server URL', async () => {
+    const runCli = vi
+      .fn()
+      .mockResolvedValueOnce('stopped')
+      .mockResolvedValueOnce('OpenCode service started')
+      .mockResolvedValueOnce('http://0.0.0.0:28894')
+      .mockResolvedValueOnce('local-service-password');
+
+    await expect(new OpenCodeServiceConnection({ runCli }).connect()).resolves.toEqual({
+      baseUrl: 'http://127.0.0.1:28894',
+      password: 'local-service-password',
+    });
+  });
+
   it('fails closed when the service does not expose a URL or password', async () => {
     const noUrl = vi.fn().mockResolvedValueOnce('service unavailable');
     await expect(new OpenCodeServiceConnection({ runCli: noUrl }).connect()).rejects.toThrow(

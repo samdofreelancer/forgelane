@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../../../packages/database/src/client';
@@ -8,13 +9,24 @@ import { ApprovalRepository } from '../../../packages/database/src/repositories/
 import { EventRepository } from '../../../packages/database/src/repositories/event.repository';
 import { ExecutionRepository } from '../../../packages/database/src/repositories/execution.repository';
 import { ProjectRepository } from '../../../packages/database/src/repositories/project.repository';
+import { ProjectLabelRepository } from '../../../packages/database/src/repositories/project-label.repository';
 import { SessionRepository } from '../../../packages/database/src/repositories/session.repository';
-import { TaskRepository } from '../../../packages/database/src/repositories/task.repository';
+import {
+  TaskLabelScopeError,
+  TaskRepository,
+} from '../../../packages/database/src/repositories/task.repository';
 import * as schema from '../../../packages/database/src/schema';
 
 describe('PostgreSQL repositories', () => {
   let container: StartedPostgreSqlContainer | undefined;
   let database: ReturnType<typeof createDatabase>;
+  const createdProjectIds: string[] = [];
+
+  async function createTrackedProject(input: { name: string; workspaceId: string }) {
+    const project = await new ProjectRepository(database.db).create(input);
+    createdProjectIds.push(project.id);
+    return project;
+  }
 
   beforeAll(async () => {
     const externalConnectionString = Reflect.get(process.env, 'TEST_DATABASE_URL') as
@@ -33,6 +45,13 @@ describe('PostgreSQL repositories', () => {
   }, 120_000);
 
   afterAll(async () => {
+    // TEST_DATABASE_URL may point at a developer database. Remove only rows created
+    // by this test run; project/task foreign keys cascade from these exact IDs.
+    if (database && createdProjectIds.length > 0) {
+      await database.db
+        .delete(schema.projects)
+        .where(inArray(schema.projects.id, createdProjectIds));
+    }
     if (database) await database.pool.end();
     if (container) await container.stop();
   });
@@ -40,7 +59,10 @@ describe('PostgreSQL repositories', () => {
   it('persists and retrieves projects and tasks, including status changes', async () => {
     const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
-    const project = await projects.create({ name: 'ForgeLane', workspaceId: 'workspace-main' });
+    const project = await createTrackedProject({
+      name: 'ForgeLane',
+      workspaceId: 'workspace-main',
+    });
     const created = await tasks.create({ projectId: project.id, title: 'Persist task' });
 
     expect((await projects.getById(project.id))?.name).toBe('ForgeLane');
@@ -52,8 +74,57 @@ describe('PostgreSQL repositories', () => {
     expect(await tasks.listByProject(project.id)).toHaveLength(1);
   });
 
+  it('persists due dates and project labels, preserves them through lifecycle saves, and scopes associations', async () => {
+    const tasks = new TaskRepository(database.db);
+    const labels = new ProjectLabelRepository(database.db);
+    const project = await createTrackedProject({
+      name: 'Board metadata',
+      workspaceId: 'workspace-main',
+    });
+    const otherProject = await createTrackedProject({
+      name: 'Other project',
+      workspaceId: 'workspace-main',
+    });
+    const task = await tasks.create({ projectId: project.id, title: 'Board card' });
+    const bug = await labels.create({ projectId: project.id, name: 'Bug', color: '#d94b4b' });
+    const urgent = await labels.create({ projectId: project.id, name: 'Urgent', color: '#ff9900' });
+    const foreign = await labels.create({
+      projectId: otherProject.id,
+      name: 'Foreign',
+      color: '#333333',
+    });
+
+    const saved = await tasks.updateContent(task.id, {
+      dueDate: '2026-12-24',
+      labelIds: [bug.id, urgent.id],
+    });
+    expect(saved?.dueDate).toBe('2026-12-24');
+    expect(saved?.labels.map((label) => label.name)).toEqual(['Bug', 'Urgent']);
+    expect((await tasks.getById(task.id))?.labels).toHaveLength(2);
+    expect((await tasks.listByProject(project.id))[0]?.dueDate).toBe('2026-12-24');
+
+    if (!saved) throw new Error('Updated task was not returned');
+    await tasks.save({ ...saved, status: 'review', updatedAt: new Date() });
+    expect(await tasks.getById(task.id)).toMatchObject({
+      dueDate: '2026-12-24',
+      labels: [bug, urgent],
+    });
+    await expect(tasks.updateContent(task.id, { labelIds: [foreign.id] })).rejects.toBeInstanceOf(
+      TaskLabelScopeError,
+    );
+    expect(await tasks.getById(task.id)).toMatchObject({
+      dueDate: '2026-12-24',
+      labels: [bug, urgent],
+    });
+
+    expect(await labels.delete(project.id, bug.id)).toBe(true);
+    expect(await tasks.getById(task.id)).toMatchObject({ labels: [urgent], title: 'Board card' });
+    await tasks.updateContent(task.id, { dueDate: null, labelIds: [] });
+    expect(await tasks.getById(task.id)).toMatchObject({ dueDate: null, labels: [] });
+  });
+
   it('deduplicates provider events and replays them in cursor order', async () => {
-    const project = await new ProjectRepository(database.db).create({
+    const project = await createTrackedProject({
       name: 'Events',
       workspaceId: 'workspace-main',
     });
@@ -72,7 +143,7 @@ describe('PostgreSQL repositories', () => {
       .values({
         executionId: execution.id,
         provider: 'opencode',
-        providerSessionId: 'session-events',
+        providerSessionId: `session-events-${randomUUID()}`,
         title: 'Event session',
       })
       .returning();
@@ -82,24 +153,28 @@ describe('PostgreSQL repositories', () => {
     const input = {
       sessionId: session.id,
       provider: 'opencode',
-      providerEventId: 'event-1',
+      providerEventId: `event-1-${randomUUID()}`,
       eventType: 'message.updated',
       payload: { messageId: 'message-1' },
     };
 
     const first = await events.append(input);
     const duplicate = await events.append(input);
-    await events.append({ ...input, providerEventId: 'event-2', eventType: 'session.idle' });
+    const secondEventId = `event-2-${randomUUID()}`;
+    await events.append({ ...input, providerEventId: secondEventId, eventType: 'session.idle' });
     const replay = await events.listAfter(session.id, 0, 10);
 
     expect(first.inserted).toBe(true);
     expect(duplicate.inserted).toBe(false);
     expect(duplicate.event.id).toBe(first.event.id);
-    expect(replay.map((event) => event.providerEventId)).toEqual(['event-1', 'event-2']);
+    expect(replay.map((event) => event.providerEventId)).toEqual([
+      input.providerEventId,
+      secondEventId,
+    ]);
   });
 
   it('persists approval resolution and makes repeated resolution idempotent', async () => {
-    const project = await new ProjectRepository(database.db).create({
+    const project = await createTrackedProject({
       name: 'Approvals',
       workspaceId: 'workspace-main',
     });
@@ -118,7 +193,7 @@ describe('PostgreSQL repositories', () => {
       .values({
         executionId: execution.id,
         provider: 'opencode',
-        providerSessionId: 'session-approval',
+        providerSessionId: `session-approval-${randomUUID()}`,
         title: 'Approval session',
       })
       .returning();
@@ -170,9 +245,8 @@ describe('PostgreSQL repositories', () => {
   });
 
   it('creates one active execution, links its provider session, and moves the task through review', async () => {
-    const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
-    const project = await projects.create({
+    const project = await createTrackedProject({
       name: 'Execution lifecycle',
       workspaceId: 'workspace-main',
     });
@@ -181,12 +255,12 @@ describe('PostgreSQL repositories', () => {
     const sessions = new SessionRepository(database.db);
 
     const created = await executions.createStarting({
-      id: '11111111-1111-4111-8111-111111111111',
+      id: randomUUID(),
       taskId: task.id,
       provider: 'opencode',
     });
     const duplicate = await executions.createStarting({
-      id: '22222222-2222-4222-8222-222222222222',
+      id: randomUUID(),
       taskId: task.id,
       provider: 'opencode',
     });
@@ -199,7 +273,7 @@ describe('PostgreSQL repositories', () => {
       taskId: task.id,
       executionId: created.execution.id,
       provider: 'opencode',
-      providerSessionId: 'provider-session-lifecycle',
+      providerSessionId: `provider-session-lifecycle-${randomUUID()}`,
       title: 'Implement a feature',
     });
     expect(started.task.status).toBe('in_progress');
@@ -207,12 +281,12 @@ describe('PostgreSQL repositories', () => {
     expect(await executions.listActiveSessions()).toContainEqual(
       expect.objectContaining({
         sessionId: started.session.id,
-        providerSessionId: 'provider-session-lifecycle',
+        providerSessionId: started.session.providerSessionId,
         workspaceId: 'workspace-main',
       }),
     );
     expect(
-      (await sessions.getByProviderSessionId('opencode', 'provider-session-lifecycle'))?.id,
+      (await sessions.getByProviderSessionId('opencode', started.session.providerSessionId))?.id,
     ).toBe(started.session.id);
 
     const finished = await executions.finish(created.execution.id, 'completed');
@@ -224,7 +298,7 @@ describe('PostgreSQL repositories', () => {
     expect(repeated.task?.status).toBe('review');
 
     const followUp = await executions.createStarting({
-      id: '33333333-3333-4333-8333-333333333333',
+      id: randomUUID(),
       taskId: task.id,
       provider: 'opencode',
     });

@@ -100,13 +100,17 @@ function Get-ListenerPid([int]$port) {
 
 function Stop-ForgeLaneListener([int]$port) {
   # Stop the Bun package runner (and its watcher/Node descendants), not only
-  # the leaf listener which tsx would otherwise respawn.
-  $runners = Get-CimInstance Win32_Process | Where-Object {
-    $_.CommandLine -match 'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/(server|host)\s+dev'
+  # the leaf listener which the package runner would otherwise respawn.
+  # Server and Host are restarted together; Web has its own Vite process.
+  $runnerPattern = if ($port -eq 5173) {
+    'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/web\s+dev'
+  } else {
+    'bun(\.exe)?"?\s+run\s+--filter\s+@forgelane/(server|host)\s+dev'
   }
+  $runners = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match $runnerPattern }
   foreach ($runner in $runners) {
     & taskkill.exe /PID $runner.ProcessId /T /F | Out-Null
-    Write-Host "Stopped ForgeLane Server/Host runner (PID $($runner.ProcessId))."
+    Write-Host "Stopped ForgeLane $port runner (PID $($runner.ProcessId))."
   }
   if (-not $runners) {
     $pidOnPort = Get-ListenerPid $port
@@ -119,6 +123,7 @@ function Stop-ForgeLaneListener([int]$port) {
 if ($Restart) {
   Stop-ForgeLaneListener 3001
   Stop-ForgeLaneListener 4321
+  Stop-ForgeLaneListener 5173
 }
 
 $bun = Join-Path $env:APPDATA 'npm\node_modules\bun\bin\bun.exe'

@@ -1,4 +1,4 @@
-import { jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { date, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { taskStatusEnum } from './enums';
 import { projects } from './projects';
 
@@ -13,6 +13,7 @@ export const tasks = pgTable('tasks', {
     .$type<Array<{ id: string; text: string; completed: boolean }>>()
     .default([])
     .notNull(),
+  dueDate: date('due_date'),
   status: taskStatusEnum('status').default('open').notNull(),
   currentExecutionId: uuid('current_execution_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

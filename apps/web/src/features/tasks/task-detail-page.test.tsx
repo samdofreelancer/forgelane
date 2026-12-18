@@ -63,10 +63,159 @@ describe('task detail workspace navigation', () => {
     ).toBe(true);
   });
 
+  it('shows a retryable session-load failure and then a clear missing-session state without changing review', async () => {
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const task = {
+      id: taskId,
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Review with missing session',
+      description: 'Review remains a human decision.',
+      checklist: [
+        { id: '66666666-6666-4666-8666-666666666661', text: 'First item', completed: true },
+        { id: '66666666-6666-4666-8666-666666666662', text: 'Second item', completed: false },
+      ],
+      status: 'review',
+      currentExecutionId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+    let sessionReads = 0;
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === `/api/tasks/${taskId}`)
+        return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+      if (url === `/api/tasks/${taskId}/session`) {
+        sessionReads += 1;
+        return Promise.resolve(
+          sessionReads === 1
+            ? new Response(JSON.stringify({ error: 'agent_host_error' }), { status: 502 })
+            : new Response('null', { status: 200 }),
+        );
+      }
+      if (url === `/api/tasks/${taskId}/models`)
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === `/api/projects/${task.projectId}/tasks`)
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Could not load session.')).toBeTruthy();
+    const workspaceTabs = screen.getByRole('navigation', { name: 'Task workspace panels' });
+    expect(workspaceTabs.querySelector('.task-mobile-tabs-sidebar-toggle')).toBeTruthy();
+    expect(workspaceTabs.querySelector('.agent-tab-status-dot')).toBeTruthy();
+    fireEvent.click(workspaceTabs.querySelector('.task-mobile-tabs-sidebar-toggle') as HTMLElement);
+    expect(
+      document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
+    ).toBe(true);
+    const checklistSummary = document.querySelector('.task-checklist-summary');
+    expect(checklistSummary?.textContent).toContain('1 of 2 completed');
+    expect(checklistSummary?.querySelector('.task-section-count')?.textContent).toBe('2');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No active agent session.')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Human review' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+    expect(sessionReads).toBe(2);
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it.each([
+    ['stopped', 'Agent stopped'],
+    ['failed', 'Execution error'],
+  ])(
+    'distinguishes a %s execution from a running agent',
+    async (executionStatus, expectedLabel) => {
+      const taskId = '22222222-2222-4222-8222-222222222222';
+      const sessionId = '55555555-5555-4555-8555-555555555555';
+      const task = {
+        id: taskId,
+        projectId: '11111111-1111-4111-8111-111111111111',
+        title: 'Stopped execution review',
+        description: null,
+        checklist: [],
+        status: 'review',
+        currentExecutionId: '33333333-3333-4333-8333-333333333333',
+        createdAt: '2026-12-18T00:00:00.000Z',
+        updatedAt: '2026-12-18T00:00:00.000Z',
+      };
+      vi.stubGlobal(
+        'EventSource',
+        vi.fn().mockImplementation(() => ({
+          onopen: null,
+          onerror: null,
+          onmessage: null,
+          close: vi.fn(),
+        })),
+      );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === `/api/tasks/${taskId}`)
+            return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+          if (url === `/api/tasks/${taskId}/session`)
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  session: { id: sessionId, title: task.title },
+                  execution: { status: executionStatus },
+                }),
+                { status: 200 },
+              ),
+            );
+          if (url === `/api/sessions/${sessionId}`)
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  session: { id: sessionId, title: task.title, provider: 'opencode' },
+                  execution: { id: task.currentExecutionId, status: executionStatus },
+                  task,
+                }),
+                { status: 200 },
+              ),
+            );
+          if (url === `/api/sessions/${sessionId}/approvals`)
+            return Promise.resolve(new Response('[]', { status: 200 }));
+          if (url === `/api/tasks/${taskId}/models`)
+            return Promise.resolve(new Response('[]', { status: 200 }));
+          if (url === `/api/projects/${task.projectId}/tasks`)
+            return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+          if (url === '/api/projects' || url === '/api/action-required')
+            return Promise.resolve(new Response('[]', { status: 200 }));
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        }),
+      );
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <AppShell>
+            <TaskDetailPage taskId={taskId} />
+          </AppShell>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText(expectedLabel)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
+    },
+  );
+
   it('provides a board shortcut, recent task links, and a collapsible sidebar', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
     const currentTaskId = '22222222-2222-4222-8222-222222222222';
-    window.localStorage.removeItem(`forgelane:task-pane-width:${currentTaskId}`);
     const recentTaskId = '33333333-3333-4333-8333-333333333333';
     const task = {
       id: currentTaskId,
@@ -151,26 +300,21 @@ describe('task detail workspace navigation', () => {
     expect(screen.getByRole('heading', { name: 'Checklist' })).toBeTruthy();
     expect(document.querySelector('.task-context-header .task-context-meta')).toBeNull();
     expect(document.querySelector('.task-context-meta-grid')).toBeNull();
-    const taskDetailsToggle = screen.getByRole('button', { name: 'Show details' });
-    expect(taskDetailsToggle.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(taskDetailsToggle);
-    expect(taskDetailsToggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('.task-context-meta-grid')).toBeTruthy();
-    expect(document.querySelector('.task-context-scroll')?.textContent).toContain('Project ·');
-    expect(document.querySelector('.task-context-scroll')?.textContent).toContain('Execution ·');
+    expect(screen.queryByRole('dialog', { name: 'Edit card' })).toBeNull();
+    fireEvent.click(document.querySelector('.task-details-heading-trigger') as HTMLButtonElement);
+    expect(await screen.findByRole('dialog', { name: 'Edit card' })).toBeTruthy();
+    expect(screen.getByLabelText('Due date')).toBeTruthy();
+    expect(document.querySelector('.task-context-meta-grid')).toBeNull();
     expect(document.querySelector('.task-workspace-grid')).toBeTruthy();
     expect(document.querySelector('.agent-workspace-header')?.textContent).toContain('AI Agent');
-    const workspaceResizeHandle = screen.getByRole('separator', {
-      name: 'Resize Task pane and AI Agent panel',
+    const actionRequiredBell = await screen.findByRole('button', {
+      name: 'Action Required, 1 pending',
     });
-    expect(workspaceResizeHandle.getAttribute('aria-valuenow')).toBe('56');
-    fireEvent.keyDown(workspaceResizeHandle, { key: 'ArrowLeft' });
-    expect(workspaceResizeHandle.getAttribute('aria-valuenow')).toBe('54');
-    expect(window.localStorage.getItem(`forgelane:task-pane-width:${currentTaskId}`)).toBe('54');
-    const actionRequiredLink = await screen.findByRole('link', {
-      name: /Session waiting for permission/,
-    });
-    expect(actionRequiredLink.getAttribute('href')).toBe(
+    expect(actionRequiredBell.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(actionRequiredBell);
+    expect(await screen.findByRole('dialog', { name: 'Action Required' })).toBeTruthy();
+    const openSessionLink = screen.getByRole('link', { name: 'Open session' });
+    expect(openSessionLink.getAttribute('href')).toBe(
       '/sessions/77777777-7777-4777-8777-777777777777',
     );
     expect(
@@ -200,6 +344,14 @@ describe('task detail workspace navigation', () => {
     expect(
       document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
     ).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(
+      document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
+    ).toBe(false);
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Open workspace navigation' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open workspace navigation' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close workspace navigation' }));
     expect(
       document.querySelector('.task-navigation-sidebar')?.classList.contains('mobile-open'),
@@ -283,8 +435,19 @@ describe('task detail workspace navigation', () => {
         expect(screen.getByText("Review the agent's work before approving.").className).toContain(
           'review-helper-text',
         );
+        const suggestions = screen.getByRole('toolbar', { name: 'Review prompt suggestions' });
+        expect(suggestions.classList.contains('agent-quick-prompts')).toBe(true);
+        expect(
+          ['Fix remaining issues', 'Clarify acceptance criteria', 'Summarize changes'].every(
+            (label) => screen.getByRole('button', { name: label }).parentElement === suggestions,
+          ),
+        ).toBe(true);
+        expect(reviewBar.querySelector('.review-model-field')).toBeTruthy();
+        expect(reviewBar.querySelector('.review-composer-actions')).toBe(
+          approveButton.parentElement,
+        );
       } else {
-        await screen.findByText('Waiting for the agent session to start…');
+        await screen.findByText('No active agent session.');
         const conversation = screen.getByRole('region', { name: 'Conversation' });
         expect(conversation.classList.contains('task-conversation-region')).toBe(true);
         expect(screen.queryByRole('region', { name: 'Human review' })).toBeNull();
@@ -689,7 +852,7 @@ describe('task detail workspace navigation', () => {
       screen.getByRole('button', { name: 'Model for follow-up: Provider default' }),
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
-    expect(screen.getByText('Thinking · Running tools')).toBeTruthy();
+    expect(screen.getByText('Agent running')).toBeTruthy();
     const modelTrigger = screen.getByRole('button', {
       name: 'Model for follow-up: Provider default',
     });
@@ -826,15 +989,21 @@ describe('task detail workspace navigation', () => {
     );
     await screen.findByRole('button', { name: 'Expand AI workspace' });
     expect(
-      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('is-collapsed'),
+      aiWorkspaceReloaded.container
+        .querySelector('.agent-workspace')
+        ?.classList.contains('is-collapsed'),
     ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Expand AI workspace' }));
     expect(
-      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('is-collapsed'),
+      aiWorkspaceReloaded.container
+        .querySelector('.agent-workspace')
+        ?.classList.contains('is-collapsed'),
     ).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'AI Agent' }));
     expect(
-      aiWorkspaceReloaded.container.querySelector('.agent-workspace')?.classList.contains('mobile-active'),
+      aiWorkspaceReloaded.container
+        .querySelector('.agent-workspace')
+        ?.classList.contains('mobile-active'),
     ).toBe(true);
 
     expect(
@@ -844,5 +1013,53 @@ describe('task detail workspace navigation', () => {
           (init as RequestInit | undefined)?.method === 'PATCH',
       ),
     ).toBe(true);
+  });
+
+  it('retains a checklist draft when saving the item fails', async () => {
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const task = {
+      id: taskId,
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Checklist save failure',
+      description: null,
+      checklist: [],
+      status: 'open',
+      currentExecutionId: null,
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === `/api/tasks/${taskId}` && init?.method === 'PATCH')
+          return Promise.resolve(
+            new Response(JSON.stringify({ error: 'temporary failure' }), { status: 500 }),
+          );
+        if (url === `/api/tasks/${taskId}`)
+          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+        if (url === `/api/tasks/${taskId}/models`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === '/api/action-required')
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    const draft = await screen.findByRole('textbox', { name: 'New checklist item' });
+    fireEvent.change(draft, { target: { value: 'Keep this unsaved item' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((draft as HTMLInputElement).value).toBe('Keep this unsaved item');
   });
 });

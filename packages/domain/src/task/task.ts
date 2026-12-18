@@ -1,3 +1,4 @@
+import type { ProjectLabel } from '../project/project-label';
 import type { TaskStatus } from './task-status';
 
 export interface TaskChecklistItem {
@@ -12,6 +13,8 @@ export interface Task {
   title: string;
   description: string | null;
   checklist?: TaskChecklistItem[];
+  labels: ProjectLabel[];
+  dueDate: string | null;
   status: TaskStatus;
   currentExecutionId: string | null;
   createdAt: Date;
