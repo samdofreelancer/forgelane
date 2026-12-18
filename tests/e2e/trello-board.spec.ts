@@ -157,8 +157,10 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   await page.getByLabel('Task title').fill('Created through board dialog');
   await page.getByLabel('Description').fill('Server-confirmed create flow');
   await page.getByRole('button', { name: 'Create task' }).click();
-  await expect(page.getByRole('status')).toContainText('created in Open');
-  await expect(page.getByRole('button', { name: /Open task Created through board dialog/ })).toBeVisible();
+  await expect(page.locator('.success-banner')).toContainText('created in Open');
+  await expect(
+    page.getByRole('button', { name: /Open task Created through board dialog/ }),
+  ).toBeVisible();
   expect(createConfirmed).toBe(true);
 
   await page.getByRole('button', { name: 'Add task' }).click();
@@ -214,17 +216,23 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     page.getByRole('button', { name: /Open task Implement persisted board metadata/ }),
   ).toBeVisible();
   await page.locator('.board-active-filters').getByRole('button', { name: /Bug/ }).click();
-  await expect(page.locator('.board-active-filters').getByRole('button', { name: /Bug/ })).toHaveCount(0);
+  await expect(
+    page.locator('.board-active-filters').getByRole('button', { name: /Bug/ }),
+  ).toHaveCount(0);
   await page.getByRole('region', { name: 'Board filters' }).locator('summary').click();
   await page.getByRole('button', { name: 'Clear filters' }).click();
 
   await page.getByLabel('Sort Open tasks').selectOption('title');
-  await expect(page.locator('.kanban-column-open .task-list .task-card').first()).toContainText('Created through board dialog');
+  await expect(page.locator('.kanban-column-open .task-list .task-card').first()).toContainText(
+    'Created through board dialog',
+  );
   await page.getByLabel('Sort Open tasks').selectOption('default');
   expect(taskUpdates).toBe(1);
 
   await page.reload();
-  await expect(page.getByRole('button', { name: /Open task Created through board dialog/ })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /Open task Created through board dialog/ }),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', { name: /Open task Implement persisted board metadata/ }),
   ).toBeVisible();
@@ -233,9 +241,13 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     .evaluate((board) => board.scrollWidth > board.clientWidth);
   expect(desktopBoardOverflow).toBe(false);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth)).toBe(true);
+  expect(
+    await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth),
+  ).toBe(true);
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
-  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth)).toBe(true);
+  expect(
+    await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth),
+  ).toBe(true);
 
   const laneCanScrollVertically = await page
     .locator('.kanban-column-open .task-list')
@@ -243,6 +255,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   expect(laneCanScrollVertically).toBe(true);
 
   await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(page.getByText('Swipe or scroll horizontally to see all five lanes.')).toBeVisible();
   const tabletBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
@@ -251,17 +264,22 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     .locator('.kanban-column-open')
     .evaluate((column) => column.getBoundingClientRect().width);
   expect(tabletColumnWidth).toBeGreaterThanOrEqual(200);
-  const tabletHeaderDoesNotOverlap = await page.locator('.kanban-column-open .column-heading').evaluate((header) => {
-    const title = header.querySelector('h2')?.getBoundingClientRect();
-    const sort = header.querySelector('.column-sort-label')?.getBoundingClientRect();
-    return Boolean(title && sort && title.right <= sort.left);
-  });
+  const tabletHeaderDoesNotOverlap = await page
+    .locator('.kanban-column-open .column-heading')
+    .evaluate((header) => {
+      const title = header.querySelector('h2')?.getBoundingClientRect();
+      const sort = header.querySelector('.column-sort-label')?.getBoundingClientRect();
+      return Boolean(title && sort && title.right <= sort.left);
+    });
   expect(tabletHeaderDoesNotOverlap).toBe(true);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  expect(await page.locator('.kanban-board').evaluate((board) => board.scrollWidth > board.clientWidth)).toBe(true);
+  expect(
+    await page.locator('.kanban-board').evaluate((board) => board.scrollWidth > board.clientWidth),
+  ).toBe(true);
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByText('Swipe or scroll horizontally to see all five lanes.')).toBeVisible();
   const mobileBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);

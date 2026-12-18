@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
-import { sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../../../packages/database/src/client';
@@ -20,6 +20,13 @@ import * as schema from '../../../packages/database/src/schema';
 describe('PostgreSQL repositories', () => {
   let container: StartedPostgreSqlContainer | undefined;
   let database: ReturnType<typeof createDatabase>;
+  const createdProjectIds: string[] = [];
+
+  async function createTrackedProject(input: { name: string; workspaceId: string }) {
+    const project = await new ProjectRepository(database.db).create(input);
+    createdProjectIds.push(project.id);
+    return project;
+  }
 
   beforeAll(async () => {
     const externalConnectionString = Reflect.get(process.env, 'TEST_DATABASE_URL') as
@@ -38,6 +45,13 @@ describe('PostgreSQL repositories', () => {
   }, 120_000);
 
   afterAll(async () => {
+    // TEST_DATABASE_URL may point at a developer database. Remove only rows created
+    // by this test run; project/task foreign keys cascade from these exact IDs.
+    if (database && createdProjectIds.length > 0) {
+      await database.db
+        .delete(schema.projects)
+        .where(inArray(schema.projects.id, createdProjectIds));
+    }
     if (database) await database.pool.end();
     if (container) await container.stop();
   });
@@ -45,7 +59,10 @@ describe('PostgreSQL repositories', () => {
   it('persists and retrieves projects and tasks, including status changes', async () => {
     const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
-    const project = await projects.create({ name: 'ForgeLane', workspaceId: 'workspace-main' });
+    const project = await createTrackedProject({
+      name: 'ForgeLane',
+      workspaceId: 'workspace-main',
+    });
     const created = await tasks.create({ projectId: project.id, title: 'Persist task' });
 
     expect((await projects.getById(project.id))?.name).toBe('ForgeLane');
@@ -58,14 +75,13 @@ describe('PostgreSQL repositories', () => {
   });
 
   it('persists due dates and project labels, preserves them through lifecycle saves, and scopes associations', async () => {
-    const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
     const labels = new ProjectLabelRepository(database.db);
-    const project = await projects.create({
+    const project = await createTrackedProject({
       name: 'Board metadata',
       workspaceId: 'workspace-main',
     });
-    const otherProject = await projects.create({
+    const otherProject = await createTrackedProject({
       name: 'Other project',
       workspaceId: 'workspace-main',
     });
@@ -108,7 +124,7 @@ describe('PostgreSQL repositories', () => {
   });
 
   it('deduplicates provider events and replays them in cursor order', async () => {
-    const project = await new ProjectRepository(database.db).create({
+    const project = await createTrackedProject({
       name: 'Events',
       workspaceId: 'workspace-main',
     });
@@ -158,7 +174,7 @@ describe('PostgreSQL repositories', () => {
   });
 
   it('persists approval resolution and makes repeated resolution idempotent', async () => {
-    const project = await new ProjectRepository(database.db).create({
+    const project = await createTrackedProject({
       name: 'Approvals',
       workspaceId: 'workspace-main',
     });
@@ -229,9 +245,8 @@ describe('PostgreSQL repositories', () => {
   });
 
   it('creates one active execution, links its provider session, and moves the task through review', async () => {
-    const projects = new ProjectRepository(database.db);
     const tasks = new TaskRepository(database.db);
-    const project = await projects.create({
+    const project = await createTrackedProject({
       name: 'Execution lifecycle',
       workspaceId: 'workspace-main',
     });

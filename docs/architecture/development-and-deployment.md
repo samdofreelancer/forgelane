@@ -16,7 +16,7 @@ The recommended Windows development topology keeps the Agent Host on the Windows
    bun run dev:stack
    ```
 
-   The launcher uses PowerShell 7 (`pwsh`), reads `.env.local`, creates `FORGELANE_HOST_TOKEN` once if missing, and passes that exact value to both Server and Host. It applies pending database migrations before starting application services, waits for Server and Host health checks, then verifies every workspace configured in `FORGELANE_WORKSPACES` is visible through `GET /api/workspaces`. A healthy HTTP process without registered workspaces is not considered a ready stack. It reuses an already-running Web dev server. Use `bun run dev:stack -- -Restart` to restart only the Server and Host listeners before launching them again. Install PowerShell 7 if `pwsh` is not available; Windows PowerShell 5.1 is not supported by this launcher.
+   The launcher uses PowerShell 7 (`pwsh`), reads `.env.local`, creates `FORGELANE_HOST_TOKEN` once if missing, and passes that exact value to both Server and Host. It applies pending database migrations before starting application services, waits for Server and Host health checks, then verifies every workspace configured in `FORGELANE_WORKSPACES` is visible through `GET /api/workspaces`. A healthy HTTP process without registered workspaces is not considered a ready stack. It reuses an already-running Web dev server. Use `bun run dev:restart` (equivalent to `bun run dev:stack -- -Restart`) to restart only the Server and Host listeners before launching them again. Install PowerShell 7 if `pwsh` is not available; Windows PowerShell 5.1 is not supported by this launcher.
 
    Stop the Server, Agent Host, and Web dev processes started for this checkout with:
 

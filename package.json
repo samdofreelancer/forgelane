@@ -13,6 +13,7 @@
   "scripts": {
     "dev": "bun run --filter @forgelane/web dev",
     "dev:stack": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev.ps1",
+    "dev:restart": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dev.ps1 -Restart",
     "dev:stop": "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/stop.ps1",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",

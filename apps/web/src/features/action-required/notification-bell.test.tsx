@@ -62,8 +62,16 @@ describe('Action Required action center', () => {
     );
     renderBell(sessionA);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Action Required, 2 pending' }));
-    expect(screen.getByRole('dialog', { name: 'Action Required' })).toBeTruthy();
+    const trigger = await screen.findByRole('button', { name: 'Action Required, 2 pending' });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog', { name: 'Action Required' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    const close = screen.getByRole('button', { name: 'Close Action Required' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getAllByRole('link', { name: 'Open session' })[0]);
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
     expect(screen.queryByText('No pending actions for this session')).toBeNull();
     expect(screen.getByRole('region', { name: 'Implement auth' })).toBeTruthy();
     expect(screen.queryByText('Update board')).toBeNull();
@@ -79,6 +87,7 @@ describe('Action Required action center', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Action Required' })).toBeNull(),
     );
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 
   it('resolves a permission inline and keeps the board context', async () => {

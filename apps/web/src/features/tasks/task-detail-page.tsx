@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { apiClient } from '../../lib/api-client';
+import { NotificationBell } from '../action-required/notification-bell';
 import { SessionPage } from '../conversation/session-page';
 import { ModelCombobox } from './model-combobox';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
@@ -318,26 +319,60 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
     start.isPending ||
     requestChanges.isPending ||
     awaitingAgentResponse;
-  const isAgentError = ['failed', 'error', 'interrupted'].includes(agentState.executionStatus);
+  const isAgentError = ['failed', 'error', 'interrupted', 'stopped', 'session_error'].includes(
+    agentState.executionStatus,
+  );
+  const isSessionLoadError = activeSession.isError && Boolean(task.data.currentExecutionId);
   const agentStatusLabel =
     agentState.activeSubagents > 0
       ? `${agentState.activeSubagents} ${agentState.activeSubagents === 1 ? 'subagent' : 'subagents'} running`
       : agentState.pendingApprovals > 0
-      ? 'Waiting for approval'
-      : isAgentRunning
-        ? 'Thinking · Running tools'
-        : isAgentError
-          ? 'Execution error'
-          : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
-              task.data.status === 'review' ||
-              task.data.status === 'done'
-            ? 'Completed · Ready for review'
-            : task.data.currentExecutionId
-              ? 'Agent idle'
-              : 'Idle · No execution';
+        ? 'Waiting for approval'
+        : isAgentRunning
+          ? start.isPending || requestChanges.isPending || awaitingAgentResponse
+            ? 'Starting agent session…'
+            : 'Agent running'
+          : isSessionLoadError || agentState.executionStatus === 'session_error'
+            ? 'Could not load session'
+            : isAgentError
+              ? ['interrupted', 'stopped'].includes(agentState.executionStatus)
+                ? 'Agent stopped'
+                : 'Execution error'
+              : task.data.status === 'done'
+                ? 'Approved · Done'
+                : task.data.status === 'monitoring'
+                  ? 'Monitoring'
+                  : ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+                      task.data.status === 'review'
+                    ? 'Completed · Ready for review'
+                    : task.data.currentExecutionId
+                      ? activeSession.isPending
+                        ? 'Loading active session…'
+                        : activeSession.data?.session
+                          ? 'Agent idle'
+                          : 'No active agent session'
+                      : 'No active agent session';
+  const agentResponseReady =
+    task.data.status === 'review' ||
+    task.data.status === 'done' ||
+    ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+    ['completed', 'succeeded', 'success'].includes(activeSession.data?.execution.status ?? '');
   return (
     <main className="page-shell task-detail-shell task-workspace-page">
-      <nav className="task-mobile-tabs" aria-label="Task workspace panels">
+      <header className="topbar task-detail-topbar">
+        <a className="brand" href="/projects">
+          <span className="brand-mark">F</span>
+          <span>ForgeLane</span>
+        </a>
+        <div className="topbar-actions">
+          <NotificationBell
+            {...(activeSession.data?.session.id
+              ? { currentSessionId: activeSession.data.session.id }
+              : {})}
+          />
+        </div>
+      </header>
+      <nav id="task-mobile-tabs" className="task-mobile-tabs" aria-label="Task workspace panels">
         <button
           type="button"
           className={mobilePanel === 'task' ? 'active' : ''}
@@ -348,12 +383,14 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
         <button
           type="button"
           className={mobilePanel === 'agent' ? 'active' : ''}
+          aria-label={agentResponseReady ? 'AI Agent, response ready' : 'AI Agent'}
           onClick={() => {
             updateAgentPanelCollapsed(false);
             setMobilePanel('agent');
           }}
         >
           AI Agent
+          {agentResponseReady && <span className="agent-tab-status-dot" aria-hidden="true" />}
         </button>
       </nav>
       <div
@@ -468,12 +505,14 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               <div className="task-section-heading">
                 <div>
                   <h2 id="task-checklist-heading">Checklist</h2>
+                </div>
+                <div className="task-checklist-summary">
                   <p>
                     {task.data.checklist.filter((item) => item.completed).length} of{' '}
                     {task.data.checklist.length} completed
                   </p>
+                  <span className="task-section-count">{task.data.checklist.length}</span>
                 </div>
-                <span className="task-section-count">{task.data.checklist.length}</span>
               </div>
               {task.data.checklist.length > 0 ? (
                 <ul className="task-checklist">
@@ -797,10 +836,30 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                       setAwaitingSince(undefined);
                     }}
                   />
-                ) : task.data.currentExecutionId ? (
-                  <p className="muted">Loading the active session…</p>
+                ) : activeSession.isError ? (
+                  <div className="task-agent-state error-panel" role="alert">
+                    <strong>Could not load session.</strong>
+                    <span>{activeSession.error.message}</span>
+                    <button
+                      type="button"
+                      className="button button-quiet button-compact"
+                      onClick={() => void activeSession.refetch()}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : activeSession.isPending && task.data.currentExecutionId ? (
+                  <div className="task-agent-state" role="status" aria-live="polite">
+                    Loading active session…
+                  </div>
                 ) : (
-                  <p className="muted">Waiting for the agent session to start…</p>
+                  <div className="task-agent-state">
+                    <strong>No active agent session.</strong>
+                    <span>
+                      This task has no session attached to its current execution. The task status
+                      has not been changed.
+                    </span>
+                  </div>
                 )}
               </section>
             )}
@@ -827,13 +886,48 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         setAwaitingSince(undefined);
                       }}
                     />
+                  ) : activeSession.isError ? (
+                    <div className="task-agent-state error-panel" role="alert">
+                      <strong>Could not load session.</strong>
+                      <span>{activeSession.error.message}</span>
+                      <button
+                        type="button"
+                        className="button button-quiet button-compact"
+                        onClick={() => void activeSession.refetch()}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : activeSession.isPending ? (
+                    <div className="task-agent-state" role="status" aria-live="polite">
+                      Loading active session…
+                    </div>
                   ) : (
-                    <p className="muted">Loading the latest session…</p>
+                    <div className="task-agent-state">
+                      <strong>No active agent session.</strong>
+                      <span>
+                        Review remains available. The task lifecycle has not been changed.
+                      </span>
+                    </div>
                   )
                 ) : (
                   <p className="muted">No agent session is attached to this task.</p>
                 )}
               </section>
+            )}
+            {(task.data.status === 'monitoring' || task.data.status === 'done') && (
+              <div className="task-agent-state">
+                <strong>
+                  {task.data.status === 'monitoring'
+                    ? 'Task is being monitored.'
+                    : 'Task completed.'}
+                </strong>
+                <span>
+                  {task.data.status === 'monitoring'
+                    ? 'There is no active agent conversation in this task view. Monitoring status is unchanged.'
+                    : 'The task has been approved. Its completed conversation remains part of execution history.'}
+                </span>
+              </div>
             )}
             {task.data.status === 'review' && (
               <section
@@ -902,7 +996,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         type="button"
                         aria-label="Approve"
                         disabled={
-                          approve.isPending || requestChanges.isPending || agentState.activeSubagents > 0
+                          approve.isPending ||
+                          requestChanges.isPending ||
+                          agentState.activeSubagents > 0
                         }
                         onClick={() => approve.mutate()}
                       >

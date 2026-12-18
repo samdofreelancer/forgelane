@@ -142,6 +142,7 @@ export function BoardPage({ projectId }: { projectId: string }) {
               onChange={setFilters}
               onManageLabels={() => setShowLabelManager(true)}
             />
+            <p className="board-scroll-hint">Swipe or scroll horizontally to see all five lanes.</p>
             {labels.isError && (
               <p className="error-text" role="alert">
                 Could not load project labels. {labels.error.message}

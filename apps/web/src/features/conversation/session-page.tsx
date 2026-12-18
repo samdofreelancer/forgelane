@@ -51,7 +51,9 @@ function toolParameterSummary(input: unknown): string | undefined {
 
 function isSubagentTool(toolName: string | undefined): boolean {
   const normalized = toolName?.trim().toLowerCase() ?? '';
-  return normalized === 'task' || normalized.includes('subagent') || normalized.includes('delegate');
+  return (
+    normalized === 'task' || normalized.includes('subagent') || normalized.includes('delegate')
+  );
 }
 
 function runningSubagentCount(turns: ConversationTurn[]): number {
@@ -402,7 +404,7 @@ export function SessionPage({
   awaitingSince,
   expectedPrompt = '',
   onFirstResponse,
-  allowMessage = false,
+  allowMessage = true,
   onSessionMetadata,
   onAgentStateChange,
   onApplyAgentDescription,
@@ -514,11 +516,14 @@ export function SessionPage({
           void queryClient.invalidateQueries({ queryKey: ['action-required'] });
         }
         if (
+          event.eventType === 'session.execution.started' ||
           event.eventType === 'session.idle' ||
           event.eventType === 'session.error' ||
           event.eventType === 'session.execution.succeeded' ||
           event.eventType === 'session.execution.failed' ||
-          event.eventType === 'session.execution.interrupted'
+          event.eventType === 'session.execution.interrupted' ||
+          event.eventType === 'session.execution.stopped' ||
+          event.eventType === 'session.execution.cancelled'
         ) {
           void Promise.all([
             queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
@@ -547,6 +552,7 @@ export function SessionPage({
   const latestCompletedAssistantId = [...turns]
     .reverse()
     .find((turn) => turn.role === 'assistant' && turn.status === 'completed')?.id;
+  const latestAssistantTurn = [...turns].reverse().find((turn) => turn.role === 'assistant');
   useEffect(() => {
     if (!context.data) return;
     onAgentStateChange?.({
@@ -555,6 +561,14 @@ export function SessionPage({
       activeSubagents: activeSubagentCount,
     });
   }, [activeSubagentCount, approvals.data, context.data, onAgentStateChange]);
+  useEffect(() => {
+    if (!context.isError) return;
+    onAgentStateChange?.({
+      executionStatus: 'session_error',
+      pendingApprovals: approvals.data?.length ?? 0,
+      activeSubagents: 0,
+    });
+  }, [approvals.data, context.isError, onAgentStateChange]);
   const permissionApprovals =
     approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
   const decisionApprovals =
@@ -650,23 +664,75 @@ export function SessionPage({
   }, [approvals.data?.length, awaitingAgentResponse, embedded, turns.length]);
 
   if (context.isPending)
-    return (
+    return embedded ? (
+      <div className="task-agent-state" role="status" aria-live="polite">
+        Loading active session…
+      </div>
+    ) : (
       <main className="page-shell">
         <div className="state-panel">Loading session…</div>
       </main>
     );
-  if (context.isError)
-    return (
+  if (context.isError) {
+    const errorState = (
+      <div className="task-agent-state error-panel" role="alert">
+        <strong>Could not load session.</strong>
+        <span>{context.error.message}</span>
+        <button
+          type="button"
+          className="button button-quiet button-compact"
+          onClick={() => void context.refetch()}
+        >
+          Retry
+        </button>
+      </div>
+    );
+    return embedded ? (
+      errorState
+    ) : (
       <main className="page-shell">
-        <div className="state-panel error-panel">
-          Could not load session. {context.error.message}
-        </div>
+        <div className="state-panel error-panel">{errorState}</div>
       </main>
     );
+  }
+  const terminalEventTypes = new Set([
+    'session.idle',
+    'session.error',
+    'session.execution.succeeded',
+    'session.execution.failed',
+    'session.execution.interrupted',
+    'session.execution.stopped',
+    'session.execution.cancelled',
+  ]);
+  const latestTerminalEvent = [...events].reverse().find((event) =>
+    terminalEventTypes.has(event.eventType),
+  );
+  const hasActivityAfterTerminal = latestTerminalEvent
+    ? events.some(
+        (event) =>
+          event.id > latestTerminalEvent.id &&
+          (event.eventType.startsWith('message.') ||
+            event.eventType.startsWith('session.tool.') ||
+            event.eventType === 'session.execution.started'),
+      )
+    : false;
+  const terminalEventIsCurrent = Boolean(latestTerminalEvent && !hasActivityAfterTerminal);
   const isRunning =
-    context.data.execution.status === 'running' ||
-    context.data.execution.status === 'starting' ||
-    activeSubagentCount > 0;
+    !terminalEventIsCurrent &&
+    (['running', 'starting'].includes(context.data.execution.status) ||
+      activeSubagentCount > 0 ||
+      latestAssistantTurn?.status === 'streaming');
+  const canSendFollowUp = context.data.session.provider === 'opencode';
+  const terminalStatus = latestTerminalEvent?.eventType ?? context.data.execution.status;
+  const sessionStatusLabel = isRunning
+    ? 'Agent working'
+    : ['stopped', 'session.execution.stopped', 'session.execution.cancelled', 'session.execution.interrupted'].includes(terminalStatus)
+      ? 'Stopped · Ready for follow-up'
+      : ['failed', 'error', 'session.error', 'session.execution.failed'].includes(terminalStatus)
+        ? 'Failed · Ready for follow-up'
+        : ['completed', 'succeeded', 'success', 'idle', 'review', 'session.idle', 'session.execution.succeeded'].includes(terminalStatus)
+          ? 'Completed · Ready for follow-up'
+          : 'Ready for follow-up';
   const currentModel =
     [...turns].reverse().find((turn) => turn.model)?.model ?? context.data.session.provider;
   return (
@@ -704,6 +770,9 @@ export function SessionPage({
                 </p>
               )}
               <h1>{context.data.session.title}</h1>
+              <p className="session-status-label" role="status" aria-live="polite">
+                {sessionStatusLabel}
+              </p>
             </div>
             {showStopControl && isRunning && (
               <button
@@ -777,7 +846,7 @@ export function SessionPage({
                   <span>{permissionApprovals.length} pending</span>
                 </div>
                 <button
-                  className="button button-primary"
+                  className="button button-quiet approval-bulk-action"
                   type="button"
                   disabled={resolve.isPending || allowAll.isPending}
                   onClick={() =>
@@ -809,6 +878,18 @@ export function SessionPage({
               )}
             </section>
           )}
+          {approvals.isError && (
+            <div className="approval-load-error" role="alert">
+              <span>Could not load pending requests. {approvals.error.message}</span>
+              <button
+                type="button"
+                className="button button-quiet button-compact"
+                onClick={() => void approvals.refetch()}
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {decisionApprovals.map((approval) => (
             <ApprovalCard
               key={approval.id}
@@ -827,9 +908,9 @@ export function SessionPage({
             {activeSubagentCount} {activeSubagentCount === 1 ? 'subagent' : 'subagents'} running
           </div>
         )}
-        {embedded && allowMessage && (
+        {allowMessage && (
           <form
-            className="embedded-session-composer task-composer task-action-bar"
+            className={`session-composer task-composer task-action-bar${embedded ? ' embedded-session-composer' : ''}`}
             onSubmit={(event) => {
               event.preventDefault();
               if (messageDraft.trim() && !send.isPending) send.mutate();
@@ -842,7 +923,7 @@ export function SessionPage({
                     key={prompt}
                     type="button"
                     onClick={() => setMessageDraft(prompt)}
-                    disabled={!isRunning || send.isPending}
+                    disabled={!canSendFollowUp || send.isPending}
                   >
                     {prompt}
                   </button>
@@ -863,11 +944,11 @@ export function SessionPage({
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  if (messageDraft.trim() && !send.isPending) send.mutate();
+                  if (messageDraft.trim() && !send.isPending && canSendFollowUp) send.mutate();
                 }
               }}
               placeholder="Steer the agent or add context…"
-              disabled={send.isPending || !isRunning}
+              disabled={send.isPending || !canSendFollowUp}
             />
             <div className="embedded-session-composer-actions task-composer-toolbar">
               {modelSelector ?? (
@@ -875,7 +956,7 @@ export function SessionPage({
                   {currentModel}
                 </span>
               )}
-              {showStopControl && isRunning && (
+              {embedded && showStopControl && isRunning && (
                 <button
                   className="button button-quiet button-compact"
                   type="button"
@@ -890,13 +971,20 @@ export function SessionPage({
                 type="submit"
                 aria-label="Send message"
                 title="Send message (Enter)"
-                disabled={!messageDraft.trim() || send.isPending || !isRunning}
+                disabled={!messageDraft.trim() || send.isPending || !canSendFollowUp}
               >
                 {send.isPending ? '…' : <ArrowUp size={16} />}
               </button>
             </div>
+            {!canSendFollowUp && (
+              <p className="session-composer-hint" role="status">
+                This provider does not support follow-up messages in ForgeLane.
+              </p>
+            )}
             {send.isError && (
-              <p className="error-text">Could not send message: {send.error.message}</p>
+              <p className="error-text" role="alert">
+                Could not send message: {send.error.message}
+              </p>
             )}
           </form>
         )}
