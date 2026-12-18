@@ -206,8 +206,9 @@ test('create task → start execution → resolve permission → request changes
   await page.getByRole('link', { name: /Open task workspace/ }).click();
 
   await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
-  await page.getByRole('button', { name: 'Show details' }).click();
-  await expect(page.getByRole('heading', { name: 'Implement authenticated API' })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit details' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close task details' }).click();
   await page.getByRole('button', { name: 'AI Agent' }).click();
   await page.getByRole('button', { name: 'Model' }).click();
   await page.getByRole('option', { name: /GPT-6/ }).click();
@@ -220,11 +221,10 @@ test('create task → start execution → resolve permission → request changes
   await expect(page.getByPlaceholder('Message the agent…')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Session model' })).toHaveCount(0);
 
-  await expect(
-    page.getByRole('link', { name: /Implement authenticated API Permission required/ }),
-  ).toHaveAttribute('href', `/sessions/${sessionId}`);
-  await page.getByRole('button', { name: 'Open workspace navigation' }).click();
-  await page.getByRole('link', { name: /Implement authenticated API Permission required/ }).click();
+  await page.getByRole('button', { name: /Action Required/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Action Required' })).toBeVisible();
+  await page.getByRole('link', { name: 'Open session' }).click();
+  await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
   await page.getByRole('button', { name: 'Allow once' }).click();
   await expect(page.getByText('Permission required')).toHaveCount(0);
   await page.getByRole('link', { name: 'Implement authenticated API', exact: true }).click();
@@ -279,7 +279,6 @@ test('create task → start execution → resolve permission → request changes
     .fill('Please add an integration test for the retry path.');
   await page.getByRole('button', { name: 'Model for follow-up' }).click();
   await page.getByRole('option', { name: /GPT-6/ }).click();
-  await page.getByRole('button', { name: /request changes/i }).click();
   const expandedReviewLayout = await page.locator('.task-session-scroll').evaluate((scroller) => {
     const review = scroller.querySelector('.task-review-panel');
     scroller.scrollTop = scroller.scrollHeight;
@@ -296,6 +295,7 @@ test('create task → start execution → resolve permission → request changes
   expect(
     Math.abs((expandedReviewLayout.reviewBottom ?? 0) - expandedReviewLayout.sessionBottom),
   ).toBeLessThanOrEqual(10);
+  await page.getByRole('button', { name: /request changes/i }).click();
   await expect
     .poll(() => reviewFeedbackSent)
     .toEqual({

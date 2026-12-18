@@ -7,6 +7,7 @@ import { apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
 import { SessionPage } from '../conversation/session-page';
 import { ModelCombobox } from './model-combobox';
+import { TaskDetailsDrawer } from './task-details-drawer';
 export function TaskDetailPage({ taskId }: { taskId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -35,13 +36,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       return false;
     }
   });
-  const [taskDetailsCollapsed, setTaskDetailsCollapsed] = useState(() => {
-    try {
-      return window.localStorage.getItem(`forgelane:task-details-collapsed:${taskId}`) !== 'false';
-    } catch {
-      return true;
-    }
-  });
+  const [showTaskDetails, setShowTaskDetails] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'task' | 'agent'>('task');
   const [descriptionEditing, setDescriptionEditing] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState('');
@@ -55,11 +50,10 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
   useEffect(() => {
     setDescriptionDraft(task.data?.description ?? '');
   }, [task.data?.description]);
-  const project = useQuery({
-    queryKey: ['projects'],
-    queryFn: apiClient.listProjects,
-    select: (projects) => projects.find((item) => item.id === task.data?.projectId),
-    enabled: task.isSuccess,
+  const projectLabels = useQuery({
+    queryKey: ['project-labels', task.data?.projectId],
+    queryFn: () => apiClient.listProjectLabels(task.data?.projectId ?? ''),
+    enabled: Boolean(task.data?.projectId),
   });
   const updateSessionMetadata = useCallback((provider: string, model?: string) => {
     setSessionMetadata((current) =>
@@ -80,16 +74,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       (task.data?.status === 'in_progress' || task.data?.status === 'review') &&
       Boolean(task.data.currentExecutionId),
   });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        `forgelane:task-details-collapsed:${taskId}`,
-        String(taskDetailsCollapsed),
-      );
-    } catch {
-      // Storage may be unavailable; retain the in-memory preference for this visit.
-    }
-  }, [taskDetailsCollapsed, taskId]);
   const updateTaskPaneCollapsed = (collapsed: boolean) => {
     // Write synchronously in the interaction handler so an immediate reload
     // cannot race a post-render effect.
@@ -231,6 +215,9 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
       await queryClient.invalidateQueries({ queryKey: ['tasks', updated.projectId] });
       setDescriptionDraft(updated.description ?? '');
       setDescriptionEditing(false);
+      setChecklistDraft((draft) =>
+        draft.trim() && updated.checklist.some((item) => item.text === draft.trim()) ? '' : draft,
+      );
     },
   });
   const stopAgent = useMutation({
@@ -547,7 +534,6 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                   event.preventDefault();
                   if (!checklistDraft.trim()) return;
                   addChecklistItems([checklistDraft]);
-                  setChecklistDraft('');
                 }}
               >
                 <input
@@ -569,40 +555,25 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
             <section className="task-context-section" aria-labelledby="task-metadata-heading">
               <div className="task-section-heading">
                 <div>
-                  <h2 id="task-metadata-heading">Task details</h2>
-                  <p>
-                    {taskDetailsCollapsed ? 'Metadata hidden' : 'Execution and workspace metadata'}
-                  </p>
+                  <button
+                    type="button"
+                    id="task-metadata-heading"
+                    className="task-details-heading-trigger"
+                    aria-haspopup="dialog"
+                    onClick={() => setShowTaskDetails(true)}
+                  >
+                    Task details
+                  </button>
+                  <p>Edit title, description, due date, labels and checklist.</p>
                 </div>
                 <button
                   type="button"
                   className="task-text-action task-details-toggle"
-                  aria-expanded={!taskDetailsCollapsed}
-                  aria-controls="task-details-metadata"
-                  onClick={() => setTaskDetailsCollapsed((collapsed) => !collapsed)}
+                  onClick={() => setShowTaskDetails(true)}
                 >
-                  {taskDetailsCollapsed ? 'Show details' : 'Hide details'}
+                  Edit details
                 </button>
               </div>
-              {!taskDetailsCollapsed && (
-                <div
-                  className="task-context-meta task-context-meta-grid"
-                  id="task-details-metadata"
-                >
-                  <span>Project · {project.data?.name ?? task.data.projectId.slice(0, 8)}</span>
-                  {project.data?.workspaceId && <span>Workspace · {project.data.workspaceId}</span>}
-                  <span>
-                    Execution ·{' '}
-                    {activeSession.data?.execution.status ?? task.data.status.replace('_', ' ')}
-                  </span>
-                  {sessionMetadata?.provider && <span>Provider · {sessionMetadata.provider}</span>}
-                  {sessionMetadata?.model && <span>Model · {sessionMetadata.model}</span>}
-                  {activeSession.data?.session && (
-                    <span>Session · {activeSession.data.session.title}</span>
-                  )}
-                  <span>Task ID · {task.data.id.slice(0, 8)}</span>
-                </div>
-              )}
             </section>
             {updateTask.isError && (
               <p className="error-text" role="alert">
@@ -805,6 +776,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
               >
                 {task.data.currentExecutionId && activeSession.data?.session ? (
                   <SessionPage
+                    key={activeSession.data.session.id}
                     sessionId={activeSession.data.session.id}
                     embedded
                     awaitingAgentResponse={awaitingAgentResponse}
@@ -871,6 +843,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                 {task.data.currentExecutionId ? (
                   activeSession.data?.session ? (
                     <SessionPage
+                      key={activeSession.data.session.id}
                       sessionId={activeSession.data.session.id}
                       embedded
                       awaitingAgentResponse={awaitingAgentResponse}
@@ -1038,6 +1011,18 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
           </div>
         </section>
       </div>
+      {showTaskDetails && (
+        <TaskDetailsDrawer
+          task={task.data}
+          labels={projectLabels.data ?? []}
+          onClose={() => setShowTaskDetails(false)}
+          onSaved={(updated) => {
+            queryClient.setQueryData(['task', taskId], updated);
+            setShowTaskDetails(false);
+            void queryClient.invalidateQueries({ queryKey: ['tasks', updated.projectId] });
+          }}
+        />
+      )}
     </main>
   );
 }

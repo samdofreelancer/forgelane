@@ -255,7 +255,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   expect(laneCanScrollVertically).toBe(true);
 
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect(page.getByText('Swipe or scroll horizontally to see all five lanes.')).toBeVisible();
+  await expect(page.getByText('Scroll horizontally to see all five lanes.')).toBeVisible();
   const tabletBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
@@ -279,7 +279,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByText('Swipe or scroll horizontally to see all five lanes.')).toBeVisible();
+  await expect(page.getByText('Scroll horizontally to see all five lanes.')).toBeVisible();
   const mobileBoardOverflow = await page
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);

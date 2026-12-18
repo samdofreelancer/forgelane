@@ -16,6 +16,7 @@ import remarkGfm from 'remark-gfm';
 import { apiClient } from '../../lib/api-client';
 import { ApprovalCard } from '../action-required/approval-card';
 import { NotificationBell } from '../action-required/notification-bell';
+import { ModelCombobox } from '../tasks/model-combobox';
 
 export { ApprovalCard };
 
@@ -438,13 +439,29 @@ export function SessionPage({
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [messageDraft, setMessageDraft] = useState('');
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const conversationFeedRef = useRef<HTMLDivElement>(null);
   const messageTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const nearBottomRef = useRef(true);
   const context = useQuery({
     queryKey: ['session', sessionId],
     queryFn: () => apiClient.getSessionContext(sessionId),
   });
   const taskId = context.data?.task.id;
+  const sessionKey = context.data?.session.id;
+  const models = useQuery({
+    queryKey: ['models', taskId],
+    queryFn: () => apiClient.listModels(taskId as string),
+    enabled: !modelSelector && Boolean(taskId),
+  });
+  const selectedModelPayload = selectedModel
+    ? (() => {
+        const [providerId, ...modelIdParts] = selectedModel.split('/');
+        const modelId = modelIdParts.join('/');
+        return providerId && modelId ? { providerId, modelId } : undefined;
+      })()
+    : undefined;
   const approvals = useQuery({
     queryKey: ['approvals', sessionId],
     queryFn: () => apiClient.listSessionApprovals(sessionId),
@@ -454,7 +471,8 @@ export function SessionPage({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['session', sessionId] }),
   });
   const send = useMutation({
-    mutationFn: () => apiClient.sendMessage(sessionId, messageDraft.trim(), messageModel),
+    mutationFn: () =>
+      apiClient.sendMessage(sessionId, messageDraft.trim(), messageModel ?? selectedModelPayload),
     onSuccess: async () => {
       setMessageDraft('');
       if (messageTextareaRef.current) messageTextareaRef.current.style.height = 'auto';
@@ -640,8 +658,12 @@ export function SessionPage({
   useEffect(() => {
     const feed = conversationFeedRef.current;
     if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
-    // Wait until the conversation DOM has committed, then scroll after layout. The
-    // second frame covers markdown/tool blocks whose dimensions settle one frame later.
+    // Preserve an older reading position. Streaming updates may change turn height many
+    // times; only keep the viewport pinned when the user was already at the bottom.
+    if (!nearBottomRef.current) {
+      setShowJumpToBottom(true);
+      return;
+    }
     let secondFrame = 0;
     const firstFrame = requestAnimationFrame(() => {
       secondFrame = requestAnimationFrame(() => scrollConversationToBottom(feed, embedded));
@@ -655,13 +677,28 @@ export function SessionPage({
   useEffect(() => {
     const feed = conversationFeedRef.current;
     if (!feed || (turns.length === 0 && !awaitingAgentResponse && !approvals.data?.length)) return;
-    // Keep the viewport pinned while streamed text/tool output changes its height.
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => scrollConversationToBottom(feed, embedded));
+    const observer = new ResizeObserver(() => {
+      if (nearBottomRef.current) scrollConversationToBottom(feed, embedded);
+    });
     observer.observe(feed);
     for (const child of Array.from(feed.children)) observer.observe(child);
     return () => observer.disconnect();
   }, [approvals.data?.length, awaitingAgentResponse, embedded, turns.length]);
+
+  useEffect(() => {
+    if (!sessionKey) return;
+    const feed = conversationFeedRef.current;
+    if (!feed) return;
+    const updateScrollPosition = () => {
+      const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 80;
+      nearBottomRef.current = nearBottom;
+      if (nearBottom) setShowJumpToBottom(false);
+    };
+    feed.addEventListener('scroll', updateScrollPosition, { passive: true });
+    updateScrollPosition();
+    return () => feed.removeEventListener('scroll', updateScrollPosition);
+  }, [sessionKey]);
 
   if (context.isPending)
     return embedded ? (
@@ -704,10 +741,19 @@ export function SessionPage({
     'session.execution.stopped',
     'session.execution.cancelled',
   ]);
-  const latestTerminalEvent = [...events].reverse().find((event) =>
-    terminalEventTypes.has(event.eventType),
+  const latestLifecycleEvent = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.eventType === 'session.execution.started' || terminalEventTypes.has(event.eventType),
+    );
+  const latestTerminalEvent = [...events]
+    .reverse()
+    .find((event) => terminalEventTypes.has(event.eventType));
+  const latestLifecycleEventIsTerminal = Boolean(
+    latestLifecycleEvent && terminalEventTypes.has(latestLifecycleEvent.eventType),
   );
-  const hasActivityAfterTerminal = latestTerminalEvent
+  const hasConversationActivityAfterTerminal = latestTerminalEvent
     ? events.some(
         (event) =>
           event.id > latestTerminalEvent.id &&
@@ -715,26 +761,61 @@ export function SessionPage({
             event.eventType.startsWith('session.tool.') ||
             event.eventType === 'session.execution.started'),
       )
-    : false;
-  const terminalEventIsCurrent = Boolean(latestTerminalEvent && !hasActivityAfterTerminal);
+    : true;
+  const latestAssistantTurnIsStreaming =
+    latestAssistantTurn?.status === 'streaming' && hasConversationActivityAfterTerminal;
+  const isTaskInReview = context.data.task.status === 'review';
   const isRunning =
-    !terminalEventIsCurrent &&
-    (['running', 'starting'].includes(context.data.execution.status) ||
-      activeSubagentCount > 0 ||
-      latestAssistantTurn?.status === 'streaming');
+    !isTaskInReview &&
+    (latestLifecycleEvent?.eventType === 'session.execution.started' ||
+      latestAssistantTurnIsStreaming ||
+      (!latestLifecycleEventIsTerminal &&
+        (['running', 'starting'].includes(context.data.execution.status) ||
+          activeSubagentCount > 0)));
   const canSendFollowUp = context.data.session.provider === 'opencode';
-  const terminalStatus = latestTerminalEvent?.eventType ?? context.data.execution.status;
+  const terminalStatus = isTaskInReview
+    ? 'review'
+    : (latestTerminalEvent?.eventType ?? context.data.execution.status);
   const sessionStatusLabel = isRunning
     ? 'Agent working'
-    : ['stopped', 'session.execution.stopped', 'session.execution.cancelled', 'session.execution.interrupted'].includes(terminalStatus)
+    : [
+          'stopped',
+          'session.execution.stopped',
+          'session.execution.cancelled',
+          'session.execution.interrupted',
+        ].includes(terminalStatus)
       ? 'Stopped · Ready for follow-up'
       : ['failed', 'error', 'session.error', 'session.execution.failed'].includes(terminalStatus)
         ? 'Failed · Ready for follow-up'
-        : ['completed', 'succeeded', 'success', 'idle', 'review', 'session.idle', 'session.execution.succeeded'].includes(terminalStatus)
+        : [
+              'completed',
+              'succeeded',
+              'success',
+              'idle',
+              'review',
+              'session.idle',
+              'session.execution.succeeded',
+            ].includes(terminalStatus)
           ? 'Completed · Ready for follow-up'
           : 'Ready for follow-up';
-  const currentModel =
-    [...turns].reverse().find((turn) => turn.model)?.model ?? context.data.session.provider;
+  const currentModel = [...turns].reverse().find((turn) => turn.model)?.model ?? '';
+  const currentModelLabel = currentModel || context.data.session.provider;
+  const currentModelParts = currentModel.split(' · ');
+  const currentModelValue =
+    currentModelParts.length > 1
+      ? `${currentModelParts[0]}/${currentModelParts.slice(1).join(' · ')}`
+      : '';
+  const effectiveModelValue = selectedModel ?? currentModelValue;
+  const selectedModelOption = models.data?.find(
+    (model) => `${model.providerId}/${model.id}` === effectiveModelValue,
+  );
+  const effectiveModelLabel = selectedModelOption
+    ? `${selectedModelOption.name} · ${selectedModelOption.providerId}`
+    : selectedModel === null
+      ? currentModel || 'Provider default'
+      : effectiveModelValue
+        ? effectiveModelValue.replace('/', ' · ')
+        : 'Provider default';
   return (
     <main className={`page-shell session-shell${embedded ? ' embedded-session' : ''}`}>
       {!embedded && (
@@ -902,6 +983,20 @@ export function SessionPage({
             <p className="error-text">Approval failed: {resolve.error.message}</p>
           )}
         </div>
+        {showJumpToBottom && (
+          <button
+            type="button"
+            className="conversation-jump-to-bottom"
+            onClick={() => {
+              const feed = conversationFeedRef.current;
+              if (feed) scrollConversationToBottom(feed, embedded);
+              nearBottomRef.current = true;
+              setShowJumpToBottom(false);
+            }}
+          >
+            Jump to latest ↓
+          </button>
+        )}
         {embedded && activeSubagentCount > 0 && (
           <div className="running-subagent-indicator" role="status" aria-live="polite">
             <span className="running-subagent-indicator-dot" aria-hidden="true" />
@@ -913,7 +1008,7 @@ export function SessionPage({
             className={`session-composer task-composer task-action-bar${embedded ? ' embedded-session-composer' : ''}`}
             onSubmit={(event) => {
               event.preventDefault();
-              if (messageDraft.trim() && !send.isPending) send.mutate();
+              if (messageDraft.trim() && !send.isPending && canSendFollowUp) send.mutate();
             }}
           >
             {quickPrompts.length > 0 && (
@@ -951,11 +1046,23 @@ export function SessionPage({
               disabled={send.isPending || !canSendFollowUp}
             />
             <div className="embedded-session-composer-actions task-composer-toolbar">
-              {modelSelector ?? (
-                <span className="task-composer-context" title={`Current model · ${currentModel}`}>
-                  {currentModel}
-                </span>
-              )}
+              {modelSelector ??
+                (canSendFollowUp && models.isSuccess ? (
+                  <ModelCombobox
+                    models={models.data}
+                    value={effectiveModelValue}
+                    label={effectiveModelLabel}
+                    onChange={setSelectedModel}
+                    ariaLabel={`Model for follow-up: ${effectiveModelLabel}`}
+                  />
+                ) : (
+                  <span
+                    className="task-composer-context"
+                    title={`Current model · ${currentModelLabel}`}
+                  >
+                    {currentModelLabel}
+                  </span>
+                ))}
               {embedded && showStopControl && isRunning && (
                 <button
                   className="button button-quiet button-compact"

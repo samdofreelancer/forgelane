@@ -1001,6 +1001,9 @@ body { color:#26332b; background:#f6f8f6; font-size:14px; line-height:1.55; }
 .task-context-meta-grid span::before { display:none; }
 .task-details-toggle { flex:0 0 auto; padding:5px 8px; border:1px solid #34443a; border-radius:7px; color:#b9cbbd; background:#1b2820; font-size:11px; }
 .task-details-toggle:hover { color:#e0e9e2; background:#26372c; }
+.task-details-heading-trigger { margin:0; padding:0; color:inherit; background:transparent; border:0; font:inherit; font-size:13px; font-weight:750; text-align:left; cursor:pointer; }
+.task-details-heading-trigger:hover { color:var(--green); }
+.task-details-heading-trigger:focus-visible { outline:2px solid var(--green); outline-offset:4px; border-radius:3px; }
 .task-composer-model-combobox { flex:0 1 190px; min-width:0; }
 .task-composer-model-combobox .model-combobox-trigger { min-height:31px; padding:5px 8px; color:var(--conversation-text); background:var(--conversation-surface-raised); border-color:var(--conversation-divider); font-size:11px; }
 .task-composer-model-combobox .model-combobox-trigger>span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -1291,6 +1294,8 @@ body { color:#26332b; background:#f6f8f6; font-size:14px; line-height:1.55; }
 .task-card:hover .task-card-open-icon,.task-card:focus-visible .task-card-open-icon { opacity:1; }
 .task-drawer-backdrop { position:fixed; inset:0; z-index:50; display:flex; justify-content:flex-end; background:#101a1380; backdrop-filter:blur(2px); }
 .task-details-drawer { width:min(560px,100%); height:100%; padding:24px; display:flex; flex-direction:column; overflow:auto; color:#26352b; background:#f8faf8; border-left:1px solid var(--line); box-shadow:-16px 0 48px #101a1326; }
+.task-details-modal-backdrop { z-index:70; }
+.task-details-modal { width:min(100%,520px); max-height:calc(100dvh - 40px); margin:auto; overflow-y:auto; }
 .task-drawer-header { flex:0 0 auto; margin-bottom:20px; display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
 .task-drawer-header h2 { margin:0; font-size:19px; }
 .task-drawer-header .eyebrow { margin-bottom:6px; }
@@ -1528,6 +1533,7 @@ body { color:#26332b; background:#f6f8f6; font-size:14px; line-height:1.55; }
   .board-result-count { margin-left:0; }
   .kanban-board { min-width:0; grid-template-columns:repeat(5,minmax(205px,1fr)); }
   .task-details-drawer { padding:18px; }
+  .task-details-modal { width:100%; max-height:calc(100dvh - 24px); }
   .task-drawer-footer { flex-wrap:wrap; }
   .task-drawer-open-link { width:100%; margin-bottom:4px; }
 }
@@ -1646,6 +1652,12 @@ body { color:#26332b; background:#f6f8f6; font-size:14px; line-height:1.55; }
 .task-agent-state strong { color:var(--conversation-text); font-size:13px; }
 .task-agent-state span { color:var(--conversation-muted); overflow-wrap:anywhere; }
 .task-agent-state .button { justify-self:start; }
+.task-sidebar-load-error { display:grid; gap:4px; padding:4px 10px 8px; }
+.task-sidebar-load-error .task-sidebar-hint { margin:0; }
+.task-sidebar-load-error button { justify-self:start; padding:3px 0; color:var(--green); background:transparent; border:0; font-size:11px; font-weight:700; }
+.task-sidebar-load-error button:hover { text-decoration:underline; }
+.conversation-jump-to-bottom { position:sticky; z-index:7; bottom:10px; justify-self:center; margin:-44px auto 10px; padding:8px 13px; color:var(--conversation-text); background:var(--conversation-surface-raised); border:1px solid var(--conversation-divider); border-radius:999px; box-shadow:0 4px 16px #0002; font-size:11px; font-weight:650; }
+.conversation-jump-to-bottom:hover { border-color:var(--conversation-accent); }
 .approval-load-error { padding:10px; display:flex; align-items:center; justify-content:space-between; gap:12px; color:#b44339; background:var(--conversation-surface); border:1px solid var(--conversation-divider); border-radius:8px; font-size:11px; }
 .session-send-error { flex:0 0 auto; }
 .session-shell:not(.embedded-session) .session-content > .session-composer { position:sticky; bottom:0; z-index:2; flex:0 0 auto; margin-top:12px; padding:12px; background:var(--conversation-composer-bg); border:1px solid var(--conversation-divider); border-radius:10px; }

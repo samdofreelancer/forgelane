@@ -12,11 +12,13 @@ export function TaskDetailsDrawer({
   labels,
   onClose,
   onSaved,
+  variant = 'drawer',
 }: {
   task: Task;
   labels: ProjectLabel[];
   onClose: () => void;
   onSaved: (task: Task) => void;
+  variant?: 'drawer' | 'modal';
 }) {
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description ?? '');
@@ -98,10 +100,16 @@ export function TaskDetailsDrawer({
   }
 
   return (
-    <div className="task-drawer-backdrop" role="presentation">
+    <div
+      className={variant === 'modal' ? 'modal-backdrop task-details-modal-backdrop' : 'task-drawer-backdrop'}
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
       <aside
         ref={drawerRef}
-        className="task-details-drawer"
+        className={variant === 'modal' ? 'dialog panel task-details-modal' : 'task-details-drawer'}
         role="dialog"
         aria-modal="true"
         aria-labelledby="task-drawer-title"

@@ -199,7 +199,9 @@ test('standalone session keeps its composer available and renders tool activity 
   await expect(page.getByRole('heading', { name: 'Session composer E2E' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   await expect(page.getByText(/Latest · Bash · Completed · bun run test/)).toBeVisible();
-  await expect(page.getByRole('status').filter({ hasText: 'Completed · Ready for follow-up' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Completed · Ready for follow-up' }),
+  ).toBeVisible();
   const toolGroup = page.locator('details.tool-activity-group');
   await expect(toolGroup).toBeVisible();
   await expect(toolGroup).not.toHaveAttribute('open', '');

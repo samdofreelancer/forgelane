@@ -13,12 +13,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '../lib/api-client';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const pathname = location.pathname;
   const isNavigating = useRouterState({ select: (state) => state.status === 'pending' });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -28,6 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const mobileSidebarTriggerRef = useRef<HTMLButtonElement>(null);
   const taskId = location.pathname.match(/^\/tasks\/([^/]+)/)?.[1];
   const [taskTabsTarget, setTaskTabsTarget] = useState<HTMLElement | null>(null);
   const routeProjectId = location.pathname.match(/^\/projects\/([^/]+)\/board/)?.[1];
@@ -78,6 +80,21 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
     return () => observer.disconnect();
   }, [taskId]);
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setMobileSidebarOpen(false);
+      mobileSidebarTriggerRef.current?.focus();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [mobileSidebarOpen]);
+  useEffect(() => {
+    if (!pathname) return;
+    setMobileSidebarOpen(false);
+  }, [pathname]);
   const activeTask = taskId ? recentTasks.find((item) => item.id === taskId) : undefined;
   if (activeTask && !visibleTasks.some((item) => item.id === activeTask.id)) {
     visibleTasks[visibleTasks.length - 1] = activeTask;
@@ -172,9 +189,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <p className="task-sidebar-hint">No tasks yet</p>
           )}
           {projectTasks.isError && !sidebarCollapsed && (
-            <p className="task-sidebar-hint sidebar-error" role="alert">
-              Could not load recent tasks
-            </p>
+            <div className="task-sidebar-load-error" role="alert">
+              <p className="task-sidebar-hint sidebar-error">Could not load recent tasks</p>
+              <button type="button" onClick={() => void projectTasks.refetch()}>
+                Retry
+              </button>
+            </div>
           )}
         </nav>
         <a
@@ -202,6 +222,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 className="task-sidebar-mobile-trigger task-mobile-tabs-sidebar-toggle"
+                ref={mobileSidebarTriggerRef}
                 aria-label="Open workspace navigation"
                 aria-expanded={mobileSidebarOpen}
                 onClick={() => setMobileSidebarOpen(true)}
@@ -214,6 +235,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 className="task-sidebar-mobile-trigger"
+                ref={mobileSidebarTriggerRef}
                 aria-label="Open workspace navigation"
                 aria-expanded={mobileSidebarOpen}
                 onClick={() => setMobileSidebarOpen(true)}

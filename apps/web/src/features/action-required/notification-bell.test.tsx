@@ -219,6 +219,29 @@ describe('Action Required action center', () => {
     );
   });
 
+  it('shows a retryable inbox error without presenting a false empty state', async () => {
+    let reads = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => {
+        reads += 1;
+        return Promise.resolve(
+          reads === 1
+            ? new Response(JSON.stringify({ error: 'temporary outage' }), { status: 503 })
+            : new Response('[]', { status: 200 }),
+        );
+      }),
+    );
+    renderBell();
+    fireEvent.click(await screen.findByRole('button', { name: 'Action Required, 0 pending' }));
+
+    expect(await screen.findByText('Could not load requests.')).toBeTruthy();
+    expect(screen.queryByText('No pending actions')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No pending actions')).toBeTruthy();
+    expect(reads).toBe(2);
+  });
+
   it('shows an empty session state and renders malformed payloads as a safe fallback', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
