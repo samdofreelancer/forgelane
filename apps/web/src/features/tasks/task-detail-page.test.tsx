@@ -213,6 +213,151 @@ describe('task detail workspace navigation', () => {
     },
   );
 
+  it('keeps a completed review distinct from a delayed active-session load', async () => {
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const sessionId = '55555555-5555-4555-8555-555555555555';
+    const task = {
+      id: taskId,
+      projectId: '11111111-1111-4111-8111-111111111111',
+      title: 'Completed execution awaiting review',
+      description: null,
+      checklist: [],
+      status: 'review',
+      currentExecutionId: '33333333-3333-4333-8333-333333333333',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+    let resolveActiveSession!: (response: Response) => void;
+    const activeSessionResponse = new Promise<Response>((resolve) => {
+      resolveActiveSession = resolve;
+    });
+    const eventSources: Array<{
+      onmessage: ((event: MessageEvent) => void) | null;
+      close: () => void;
+    }> = [];
+    vi.stubGlobal(
+      'EventSource',
+      vi.fn().mockImplementation(() => {
+        const source = { onmessage: null, close: vi.fn() } as {
+          onmessage: ((event: MessageEvent) => void) | null;
+          close: () => void;
+        };
+        eventSources.push(source);
+        return source;
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === `/api/tasks/${taskId}`)
+          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+        if (url === `/api/tasks/${taskId}/session`) return activeSessionResponse;
+        if (url === `/api/tasks/${taskId}/models`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/projects/${task.projectId}/tasks`)
+          return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+        if (url === '/api/projects' || url === '/api/action-required')
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        if (url === `/api/sessions/${sessionId}`)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                session: { id: sessionId, title: task.title, provider: 'opencode' },
+                execution: { id: task.currentExecutionId, status: 'completed' },
+                task,
+              }),
+              { status: 200 },
+            ),
+          );
+        if (url === `/api/sessions/${sessionId}/approvals`)
+          return Promise.resolve(new Response('[]', { status: 200 }));
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AppShell>
+          <TaskDetailPage taskId={taskId} />
+        </AppShell>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Completed · Ready for review')).toBeTruthy();
+    expect(screen.getByText('Loading active session…')).toBeTruthy();
+    expect(screen.queryByText('Agent running')).toBeNull();
+    expect(screen.queryByText('Working')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Review feedback' }), {
+      target: { value: 'Please keep the review actions available.' },
+    });
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Request changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+
+    await act(async () => {
+      resolveActiveSession(
+        new Response(
+          JSON.stringify({
+            session: { id: sessionId, title: task.title },
+            execution: { status: 'completed' },
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    await screen.findByText('Waiting for the agent to respond…');
+    await vi.waitFor(() => expect(eventSources.length).toBeGreaterThan(0));
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 1,
+          eventType: 'message.updated',
+          createdAt: '2026-12-18T00:00:01.000Z',
+          payload: {
+            data: {
+              info: {
+                id: 'assistant-message',
+                role: 'assistant',
+                time: { completed: 2 },
+              },
+            },
+          },
+        }),
+      } as MessageEvent);
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 2,
+          eventType: 'message.part.updated',
+          createdAt: '2026-12-18T00:00:02.000Z',
+          payload: {
+            data: {
+              info: { id: 'assistant-message', role: 'assistant' },
+              part: {
+                id: 'assistant-text',
+                type: 'text',
+                text: 'Implementation is ready for review.',
+              },
+            },
+          },
+        }),
+      } as MessageEvent);
+    });
+    expect(await screen.findByText('Implementation is ready for review.')).toBeTruthy();
+    expect(screen.queryByText('Loading active session…')).toBeNull();
+    expect(screen.queryByText('Agent running')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Request changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
   it('provides a board shortcut, recent task links, and a collapsible sidebar', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
     const currentTaskId = '22222222-2222-4222-8222-222222222222';
@@ -654,6 +799,9 @@ describe('task detail workspace navigation', () => {
     const modelTrigger = await screen.findByRole('button', {
       name: 'Model for follow-up: Provider default',
     });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Review feedback' }), {
+      target: { value: 'Please keep the review actions available.' },
+    });
     await vi.waitFor(() => expect(eventSources.length).toBeGreaterThan(0));
     act(() => {
       eventSources[0]?.onmessage?.({
@@ -702,8 +850,10 @@ describe('task detail workspace navigation', () => {
         '1 subagent running',
       ),
     );
-    expect(document.querySelector('.agent-state-label')?.textContent).toContain(
-      '1 subagent running',
+    await vi.waitFor(() =>
+      expect(document.querySelector('.agent-state-label')?.textContent).toContain(
+        '1 subagent running',
+      ),
     );
     expect(screen.getByText('Working')).toBeTruthy();
     expect(screen.getByText(/Latest · task · Running/)).toBeTruthy();
@@ -738,6 +888,52 @@ describe('task detail workspace navigation', () => {
     expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
       false,
     );
+
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 5,
+          eventType: 'session.step.started',
+          createdAt: '2026-12-05T00:00:05.000Z',
+          payload: { data: { assistantMessageID: 'assistant-2' } },
+        }),
+      } as MessageEvent);
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 6,
+          eventType: 'session.text.delta',
+          createdAt: '2026-12-05T00:00:06.000Z',
+          payload: {
+            data: { assistantMessageID: 'assistant-2', ordinal: 0, delta: 'Still working.' },
+          },
+        }),
+      } as MessageEvent);
+    });
+    await vi.waitFor(() => expect(screen.getByText('Agent running')).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Request changes' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    act(() => {
+      eventSources[0]?.onmessage?.({
+        data: JSON.stringify({
+          id: 7,
+          eventType: 'session.idle',
+          createdAt: '2026-12-05T00:00:07.000Z',
+          payload: { data: { sessionID: sessionId } },
+        }),
+      } as MessageEvent);
+    });
+    await vi.waitFor(() => expect(screen.getByText('Completed · Ready for review')).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect(
+      (screen.getByRole('button', { name: 'Request changes' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
 
     expect(
       await screen.findByRole('button', {

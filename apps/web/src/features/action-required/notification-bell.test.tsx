@@ -63,6 +63,7 @@ describe('Action Required action center', () => {
     renderBell(sessionA);
 
     const trigger = await screen.findByRole('button', { name: 'Action Required, 2 pending' });
+    expect(within(trigger).getByText('2')).toBeTruthy();
     fireEvent.click(trigger);
     const dialog = screen.getByRole('dialog', { name: 'Action Required' });
     expect(dialog.getAttribute('aria-modal')).toBe('true');

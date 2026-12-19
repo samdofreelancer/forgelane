@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectListPage } from './project-list';
 
@@ -110,6 +110,50 @@ describe('project list', () => {
 
     expect(await screen.findByText('Legacy project')).toBeTruthy();
     expect(await screen.findByText('Workspace disconnected')).toBeTruthy();
+  });
+
+  it('requires confirmation before deleting a project and refreshes the list after deletion', async () => {
+    const project = {
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'Disposable project',
+      workspaceId: 'workspace-main',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      updatedAt: '2026-12-05T00:00:00.000Z',
+    };
+    let deleted = false;
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.stubGlobal('confirm', confirm);
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === `/api/projects/${project.id}` && init?.method === 'DELETE') {
+        deleted = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url === '/api/projects')
+        return Promise.resolve(
+          new Response(JSON.stringify(deleted ? [] : [project]), { status: 200 }),
+        );
+      if (url === '/api/workspaces')
+        return Promise.resolve(
+          new Response(JSON.stringify([{ workspaceId: 'workspace-main' }]), { status: 200 }),
+        );
+      if (url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    expect(await screen.findByText('Disposable project')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Disposable project' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete project/i }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Disposable project'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/projects/44444444-4444-4444-8444-444444444444',
+        expect.objectContaining({ method: 'DELETE' }),
+      ),
+    );
+    expect(await screen.findByText('Start with a project')).toBeTruthy();
   });
 
   it('shows project count, filters by name or workspace, and makes genuine duplicate records distinguishable', async () => {

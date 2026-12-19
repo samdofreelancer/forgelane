@@ -340,10 +340,11 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           : 'No active agent session'
                       : 'No active agent session';
   const agentResponseReady =
-    task.data.status === 'review' ||
-    task.data.status === 'done' ||
-    ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
-    ['completed', 'succeeded', 'success'].includes(activeSession.data?.execution.status ?? '');
+    !isAgentRunning &&
+    (task.data.status === 'review' ||
+      task.data.status === 'done' ||
+      ['completed', 'succeeded', 'success'].includes(agentState.executionStatus) ||
+      ['completed', 'succeeded', 'success'].includes(activeSession.data?.execution.status ?? ''));
   return (
     <main className="page-shell task-detail-shell task-workspace-page">
       <header className="topbar task-detail-topbar">
@@ -929,7 +930,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         key={prompt}
                         type="button"
                         onClick={() => setReviewFeedback(prompt)}
-                        disabled={requestChanges.isPending || approve.isPending}
+                        disabled={isAgentRunning || requestChanges.isPending || approve.isPending}
                       >
                         {prompt}
                       </button>
@@ -947,7 +948,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 112)}px`;
                       }}
                       placeholder="Ask for a change, clarification, or another improvement…"
-                      disabled={approve.isPending || requestChanges.isPending}
+                      disabled={isAgentRunning || approve.isPending || requestChanges.isPending}
                     />
                   </div>
                   <div className="review-composer-footer task-composer-toolbar">
@@ -971,7 +972,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         disabled={
                           approve.isPending ||
                           requestChanges.isPending ||
-                          agentState.activeSubagents > 0
+                          isAgentRunning
                         }
                         onClick={() => approve.mutate()}
                       >
@@ -984,7 +985,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                           !reviewFeedback.trim() ||
                           approve.isPending ||
                           requestChanges.isPending ||
-                          agentState.activeSubagents > 0
+                          isAgentRunning
                         }
                       >
                         {requestChanges.isPending ? 'Starting agent…' : 'Request changes'}

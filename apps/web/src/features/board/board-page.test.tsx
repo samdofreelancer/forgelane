@@ -72,18 +72,34 @@ describe('kanban board', () => {
     expect(workspaceAction.classList.contains('task-card-footer-action')).toBe(true);
     expect(screen.getAllByText('+ Due date')).toHaveLength(2);
     expect(screen.getAllByText('+ Due date')[0]?.closest('label')?.classList.contains('due-unset')).toBe(true);
-    expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy();
+    expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull();
 
     const board = screen.getByRole('region', { name: 'Project task board' });
     Object.defineProperties(board, {
-      scrollWidth: { configurable: true, value: 1400 },
+      scrollWidth: { configurable: true, writable: true, value: 500 },
       clientWidth: { configurable: true, value: 500 },
       scrollLeft: { configurable: true, writable: true, value: 0 },
     });
+    fireEvent(window, new Event('resize'));
+    expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull();
+
+    Object.defineProperty(board, 'scrollWidth', { configurable: true, writable: true, value: 1400 });
+    fireEvent(window, new Event('resize'));
+    await waitFor(() =>
+      expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy(),
+    );
     fireEvent.scroll(board);
     expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(true);
     Object.defineProperty(board, 'scrollLeft', { configurable: true, writable: true, value: 900 });
     fireEvent.scroll(board);
+    expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(false);
+    expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy();
+
+    Object.defineProperty(board, 'scrollWidth', { configurable: true, writable: true, value: 500 });
+    fireEvent(window, new Event('resize'));
+    await waitFor(() =>
+      expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull(),
+    );
     expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(false);
   });
 

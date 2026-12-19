@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, FolderKanban, Plus } from 'lucide-react';
+import { ArrowUpRight, FolderKanban, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
@@ -11,6 +11,8 @@ export function ProjectListPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'updated' | 'name' | 'created'>('updated');
+  const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const projects = useQuery({ queryKey: ['projects'], queryFn: apiClient.listProjects });
   const workspaces = useQuery({
     queryKey: ['workspaces'],
@@ -53,6 +55,24 @@ export function ProjectListPage() {
     },
     onError: (cause: Error) => setError(cause.message),
   });
+  const deleteProject = useMutation({
+    mutationFn: apiClient.deleteProject,
+    onSuccess: async () => {
+      setOpenProjectMenu(null);
+      setDeleteError(null);
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (cause: Error) => setDeleteError(cause.message),
+  });
+  function confirmDelete(project: (typeof visibleProjects)[number]) {
+    setOpenProjectMenu(null);
+    const confirmed = window.confirm(
+      `Delete project “${project.name}”? This permanently deletes all tasks, labels, executions, sessions, approvals, and project history. This action cannot be undone.`,
+    );
+    if (!confirmed) return;
+    setDeleteError(null);
+    deleteProject.mutate(project.id);
+  }
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!workspaceId) {
@@ -170,6 +190,11 @@ export function ProjectListPage() {
             </button>
           </div>
         )}
+        {deleteError && (
+          <p className="error-text" role="alert">
+            Could not delete project: {deleteError}
+          </p>
+        )}
         {projects.isSuccess && projects.data.length === 0 && (
           <div className="empty-state panel">
             <span className="empty-icon">
@@ -234,36 +259,63 @@ export function ProjectListPage() {
                   const sameNameCount =
                     duplicateCounts.get(project.name.trim().toLocaleLowerCase()) ?? 1;
                   return (
-                    <a
-                      className="project-card panel"
-                      href={`/projects/${project.id}/board`}
-                      key={project.id}
-                    >
-                      <span className="project-icon">
-                        <FolderKanban size={20} />
-                      </span>
-                      <span className="project-card-main">
-                        <strong>{project.name}</strong>
-                        {sameNameCount > 1 && (
-                          <small className="project-duplicate-note">
-                            {sameNameCount} records share this name · ID …{project.id.slice(-6)}
+                    <div className="project-card-wrap" key={project.id}>
+                      <a className="project-card panel" href={`/projects/${project.id}/board`}>
+                        <span className="project-icon">
+                          <FolderKanban size={20} />
+                        </span>
+                        <span className="project-card-main">
+                          <strong>{project.name}</strong>
+                          {sameNameCount > 1 && (
+                            <small className="project-duplicate-note">
+                              {sameNameCount} records share this name · ID …{project.id.slice(-6)}
+                            </small>
+                          )}
+                          <small>
+                            {workspaces.isPending
+                              ? 'Checking workspace…'
+                              : workspaces.isError
+                                ? 'Agent Host unavailable'
+                                : workspaces.data?.some(
+                                      (workspace) => workspace.workspaceId === project.workspaceId,
+                                    )
+                                  ? 'Workspace connected'
+                                  : 'Workspace disconnected'}
                           </small>
+                          <small>Created {project.createdAt.toLocaleDateString()}</small>
+                        </span>
+                        <ArrowUpRight className="project-arrow" size={18} />
+                      </a>
+                      <div className="project-card-actions">
+                        <button
+                          type="button"
+                          className="project-card-menu-trigger"
+                          aria-label={`More actions for ${project.name}`}
+                          aria-haspopup="menu"
+                          aria-expanded={openProjectMenu === project.id}
+                          onClick={() =>
+                            setOpenProjectMenu((current) =>
+                              current === project.id ? null : project.id,
+                            )
+                          }
+                        >
+                          <MoreHorizontal size={18} />
+                        </button>
+                        {openProjectMenu === project.id && (
+                          <div className="project-card-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="project-delete-action"
+                              disabled={deleteProject.isPending}
+                              onClick={() => confirmDelete(project)}
+                            >
+                              <Trash2 size={15} /> Delete project
+                            </button>
+                          </div>
                         )}
-                        <small>
-                          {workspaces.isPending
-                            ? 'Checking workspace…'
-                            : workspaces.isError
-                              ? 'Agent Host unavailable'
-                              : workspaces.data?.some(
-                                    (workspace) => workspace.workspaceId === project.workspaceId,
-                                  )
-                                ? 'Workspace connected'
-                                : 'Workspace disconnected'}
-                        </small>
-                        <small>Created {project.createdAt.toLocaleDateString()}</small>
-                      </span>
-                      <ArrowUpRight className="project-arrow" size={18} />
-                    </a>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

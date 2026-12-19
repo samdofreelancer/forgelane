@@ -33,21 +33,55 @@ export interface ExecutionServiceDependencies {
     | 'attachSessionAndStart'
     | 'markFailed'
     | 'finish'
+    | 'countActive'
   >;
   sessions: Pick<SessionRepository, 'getById' | 'getByExecutionId'>;
   host: Pick<
     AgentHostClient,
-    'createExecution' | 'sendMessage' | 'stopSession' | 'listModels' | 'listWorkspaces' | 'command'
+    | 'createExecution'
+    | 'sendMessage'
+    | 'stopSession'
+    | 'listModels'
+    | 'listWorkspaces'
+    | 'command'
+    | 'getOpenCodeStatus'
+    | 'connectOpenCode'
+    | 'disconnectOpenCode'
+    | 'setOpenCodeAutoConnect'
   >;
 }
 
+class ExecutionLifecycleLock {
+  private operation: Promise<void> = Promise.resolve();
+
+  async run<T>(callback: () => Promise<T>): Promise<T> {
+    const previous = this.operation;
+    let release!: () => void;
+    this.operation = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      return await callback();
+    } finally {
+      release();
+    }
+  }
+}
+
 export class ExecutionService {
+  private readonly lifecycleLock = new ExecutionLifecycleLock();
+
   constructor(
     private readonly dependencies: ExecutionServiceDependencies,
     private readonly createId: () => string = randomUUID,
   ) {}
 
   async startTask(taskId: string, options: StartExecutionOptions = {}) {
+    return this.lifecycleLock.run(() => this.startTaskLocked(taskId, options));
+  }
+
+  private async startTaskLocked(taskId: string, options: StartExecutionOptions = {}) {
     const task = await this.dependencies.tasks.getById(taskId);
     if (!task) throw new ExecutionServiceError(404, 'task_not_found', 'Task not found');
 
@@ -172,6 +206,13 @@ export class ExecutionService {
     taskId: string,
     input: { feedback: string; model?: { providerId: string; modelId: string; variant?: string } },
   ) {
+    return this.lifecycleLock.run(() => this.requestChangesLocked(taskId, input));
+  }
+
+  private async requestChangesLocked(
+    taskId: string,
+    input: { feedback: string; model?: { providerId: string; modelId: string; variant?: string } },
+  ) {
     const task = await this.dependencies.tasks.getById(taskId);
     if (!task) throw new ExecutionServiceError(404, 'task_not_found', 'Task not found');
     if (task.status !== 'review') {
@@ -272,6 +313,42 @@ export class ExecutionService {
 
   async listWorkspaces() {
     return this.dependencies.host.listWorkspaces();
+  }
+
+  async getOpenCodeStatus() {
+    const [status, activeExecutions] = await Promise.all([
+      this.dependencies.host.getOpenCodeStatus(),
+      this.dependencies.executions.countActive(),
+    ]);
+    return { ...status, activeExecutions };
+  }
+
+  async connectOpenCode() {
+    const status = await this.dependencies.host.connectOpenCode();
+    return { ...status, activeExecutions: await this.dependencies.executions.countActive() };
+  }
+
+  async setOpenCodeAutoConnect(enabled: boolean) {
+    if (enabled) {
+      const status = await this.dependencies.host.setOpenCodeAutoConnect(true);
+      return { ...status, activeExecutions: await this.dependencies.executions.countActive() };
+    }
+    return this.disconnectOpenCode();
+  }
+
+  async disconnectOpenCode() {
+    return this.lifecycleLock.run(async () => {
+      const activeExecutions = await this.dependencies.executions.countActive();
+      if (activeExecutions > 0) {
+        throw new ExecutionServiceError(
+          409,
+          'active_executions',
+          `Cannot disconnect OpenCode while ${activeExecutions} execution${activeExecutions === 1 ? ' is' : 's are'} starting or running.`,
+        );
+      }
+      const status = await this.dependencies.host.disconnectOpenCode();
+      return { ...status, activeExecutions: 0 };
+    });
   }
 
   async getSessionForTask(taskId: string) {

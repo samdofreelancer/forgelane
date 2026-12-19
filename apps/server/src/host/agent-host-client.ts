@@ -1,5 +1,10 @@
 import type { ProviderModel, ProviderPermission, ProviderQuestion } from '@forgelane/agent-core';
-import type { HostCommand } from '@forgelane/contracts';
+import {
+  autoConnectPreferenceSchema,
+  type HostCommand,
+  type OpenCodeConnectionStatus,
+  openCodeConnectionStatusSchema,
+} from '@forgelane/contracts';
 
 export interface HostWorkspace {
   workspaceId: string;
@@ -10,8 +15,9 @@ export class AgentHostError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'AgentHostError';
   }
 }
@@ -38,6 +44,34 @@ export class AgentHostClient {
 
   async listWorkspaces(): Promise<HostWorkspace[]> {
     return this.request<HostWorkspace[]>('/workspaces');
+  }
+
+  async getOpenCodeStatus(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await this.request<unknown>('/integrations/opencode'),
+    );
+  }
+
+  async connectOpenCode(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await this.request<unknown>('/integrations/opencode/connect', { method: 'POST' }),
+    );
+  }
+
+  async disconnectOpenCode(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await this.request<unknown>('/integrations/opencode/disconnect', { method: 'POST' }),
+    );
+  }
+
+  async setOpenCodeAutoConnect(enabled: boolean): Promise<OpenCodeConnectionStatus> {
+    const body = autoConnectPreferenceSchema.parse({ enabled });
+    return openCodeConnectionStatusSchema.parse(
+      await this.request<unknown>('/integrations/opencode/auto-connect', {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
+    );
   }
 
   async listModels(workspaceId: string): Promise<ProviderModel[]> {
@@ -105,14 +139,24 @@ export class AgentHostClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const response = await this.fetcher(this.baseUrl + path, {
-      ...init,
-      headers: {
-        authorization: `Bearer ${this.options.token}`,
-        ...init.headers,
-      },
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    let response: Response;
+    try {
+      response = await this.fetcher(this.baseUrl + path, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${this.options.token}`,
+          ...init.headers,
+        },
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (error) {
+      throw new AgentHostError(
+        502,
+        'agent_host_unavailable',
+        'Agent Host is unavailable. Check that it is running, then retry.',
+        { cause: error },
+      );
+    }
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const details =

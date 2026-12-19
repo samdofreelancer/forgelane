@@ -1,5 +1,5 @@
 import { transitionTask } from '@forgelane/domain';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import type { Database } from '../client';
 import { agentSessions, executions, projects, tasks } from '../schema';
 
@@ -74,6 +74,14 @@ export class ExecutionRepository {
       .innerJoin(tasks, eq(executions.taskId, tasks.id))
       .innerJoin(projects, eq(tasks.projectId, projects.id))
       .where(inArray(executions.status, ['starting', 'running']));
+  }
+
+  async countActive() {
+    const [result] = await this.db
+      .select({ count: count() })
+      .from(executions)
+      .where(inArray(executions.status, ['starting', 'running']));
+    return result?.count ?? 0;
   }
 
   async attachSessionAndStart(input: AttachSessionAndStartInput): Promise<{

@@ -572,14 +572,6 @@ export function SessionPage({
     .find((turn) => turn.role === 'assistant' && turn.status === 'completed')?.id;
   const latestAssistantTurn = [...turns].reverse().find((turn) => turn.role === 'assistant');
   useEffect(() => {
-    if (!context.data) return;
-    onAgentStateChange?.({
-      executionStatus: activeSubagentCount > 0 ? 'running' : context.data.execution.status,
-      pendingApprovals: approvals.data?.length ?? 0,
-      activeSubagents: activeSubagentCount,
-    });
-  }, [activeSubagentCount, approvals.data, context.data, onAgentStateChange]);
-  useEffect(() => {
     if (!context.isError) return;
     onAgentStateChange?.({
       executionStatus: 'session_error',
@@ -591,6 +583,64 @@ export function SessionPage({
     approvals.data?.filter((approval) => approval.kind === 'permission') ?? [];
   const decisionApprovals =
     approvals.data?.filter((approval) => approval.kind === 'decision') ?? [];
+  const terminalEventTypes = new Set([
+    'session.idle',
+    'session.error',
+    'session.execution.succeeded',
+    'session.execution.failed',
+    'session.execution.interrupted',
+    'session.execution.stopped',
+    'session.execution.cancelled',
+  ]);
+  const latestLifecycleEvent = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.eventType === 'session.execution.started' || terminalEventTypes.has(event.eventType),
+    );
+  const latestTerminalEvent = [...events]
+    .reverse()
+    .find((event) => terminalEventTypes.has(event.eventType));
+  const latestLifecycleEventIsTerminal = Boolean(
+    latestLifecycleEvent && terminalEventTypes.has(latestLifecycleEvent.eventType),
+  );
+  const hasConversationActivityAfterTerminal = latestTerminalEvent
+    ? events.some(
+        (event) =>
+          event.id > latestTerminalEvent.id &&
+          (event.eventType.startsWith('message.') ||
+            event.eventType.startsWith('session.tool.') ||
+            event.eventType.startsWith('session.text.') ||
+            event.eventType.startsWith('session.reasoning.') ||
+            event.eventType === 'session.step.started' ||
+            event.eventType === 'session.execution.started'),
+      )
+    : true;
+  const latestAssistantTurnIsStreaming =
+    latestAssistantTurn?.status === 'streaming' && hasConversationActivityAfterTerminal;
+  const isTaskInReview = context.data?.task.status === 'review';
+  const isRunning = Boolean(
+    latestLifecycleEvent?.eventType === 'session.execution.started' ||
+      latestAssistantTurnIsStreaming ||
+      activeSubagentCount > 0 ||
+      (!latestLifecycleEventIsTerminal &&
+        ['running', 'starting'].includes(context.data?.execution.status ?? '')),
+  );
+  useEffect(() => {
+    if (!context.data || context.isError) return;
+    onAgentStateChange?.({
+      executionStatus: isRunning ? 'running' : context.data.execution.status,
+      pendingApprovals: approvals.data?.length ?? 0,
+      activeSubagents: activeSubagentCount,
+    });
+  }, [
+    activeSubagentCount,
+    approvals.data,
+    context.data,
+    context.isError,
+    isRunning,
+    onAgentStateChange,
+  ]);
 
   useEffect(() => {
     const prompt = awaitingAgentResponse ? expectedPrompt : '';
@@ -732,46 +782,6 @@ export function SessionPage({
       </main>
     );
   }
-  const terminalEventTypes = new Set([
-    'session.idle',
-    'session.error',
-    'session.execution.succeeded',
-    'session.execution.failed',
-    'session.execution.interrupted',
-    'session.execution.stopped',
-    'session.execution.cancelled',
-  ]);
-  const latestLifecycleEvent = [...events]
-    .reverse()
-    .find(
-      (event) =>
-        event.eventType === 'session.execution.started' || terminalEventTypes.has(event.eventType),
-    );
-  const latestTerminalEvent = [...events]
-    .reverse()
-    .find((event) => terminalEventTypes.has(event.eventType));
-  const latestLifecycleEventIsTerminal = Boolean(
-    latestLifecycleEvent && terminalEventTypes.has(latestLifecycleEvent.eventType),
-  );
-  const hasConversationActivityAfterTerminal = latestTerminalEvent
-    ? events.some(
-        (event) =>
-          event.id > latestTerminalEvent.id &&
-          (event.eventType.startsWith('message.') ||
-            event.eventType.startsWith('session.tool.') ||
-            event.eventType === 'session.execution.started'),
-      )
-    : true;
-  const latestAssistantTurnIsStreaming =
-    latestAssistantTurn?.status === 'streaming' && hasConversationActivityAfterTerminal;
-  const isTaskInReview = context.data.task.status === 'review';
-  const isRunning =
-    !isTaskInReview &&
-    (latestLifecycleEvent?.eventType === 'session.execution.started' ||
-      latestAssistantTurnIsStreaming ||
-      (!latestLifecycleEventIsTerminal &&
-        (['running', 'starting'].includes(context.data.execution.status) ||
-          activeSubagentCount > 0)));
   const canSendFollowUp = context.data.session.provider === 'opencode';
   const terminalStatus = isTaskInReview
     ? 'review'
@@ -868,6 +878,7 @@ export function SessionPage({
           </div>
         ) : null}
         <div
+          id="approvals"
           className={`conversation-feed${embedded ? ' task-conversation-scroll' : ''}`}
           aria-live="polite"
           ref={conversationFeedRef}

@@ -17,7 +17,7 @@ describe('Agent Host boundary', () => {
     const workspaces = await WorkspaceRegistry.fromEntries({
       'workspace-main': directory,
     });
-    const executionManager = {
+    const runtime = {
       listModels: vi
         .fn()
         .mockResolvedValue([{ id: 'gpt-6', providerId: 'openai', name: 'GPT-6', enabled: true }]),
@@ -28,17 +28,29 @@ describe('Agent Host boundary', () => {
         executionId: '11111111-1111-4111-8111-111111111111',
         sessionId: 'ses_1',
       }),
-      resumeSession: vi.fn().mockResolvedValue({ sessionId: 'ses_1' }),
-      sendMessage: vi.fn().mockResolvedValue({ messageId: 'msg_1' }),
-      stopSession: vi.fn().mockResolvedValue({ stopped: true }),
-      resolveApproval: vi.fn().mockResolvedValue({ resolved: true }),
+      getStatus: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: true,
+        version: '2.4.5',
+      }),
+      connect: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: false,
+        version: '2.4.5',
+      }),
+      disconnect: vi.fn().mockResolvedValue({ state: 'disconnected', autoConnect: false }),
+      setAutoConnect: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: true,
+        version: '2.4.5',
+      }),
     };
     const app = await buildHostServer({
       auth: new HostAuth('host-secret-123456789012345678901234'),
       workspaces,
-      executionManager,
+      runtime,
     });
-    return { app, executionManager };
+    return { app, runtime };
   }
 
   it('rejects commands without the per-install Host secret', async () => {
@@ -53,7 +65,7 @@ describe('Agent Host boundary', () => {
   });
 
   it('dispatches a create command using only the registered workspace ID', async () => {
-    const { app, executionManager } = await setup();
+    const { app, runtime } = await setup();
     const response = await app.inject({
       method: 'POST',
       url: '/commands',
@@ -71,7 +83,7 @@ describe('Agent Host boundary', () => {
       executionId: '11111111-1111-4111-8111-111111111111',
       sessionId: 'ses_1',
     });
-    expect(executionManager.execute).toHaveBeenCalledWith(
+    expect(runtime.execute).toHaveBeenCalledWith(
       expect.objectContaining({ executionId: '11111111-1111-4111-8111-111111111111' }),
       directory,
     );
@@ -79,7 +91,7 @@ describe('Agent Host boundary', () => {
   });
 
   it('rejects unregistered workspaces and never accepts a caller-supplied directory', async () => {
-    const { app, executionManager } = await setup();
+    const { app, runtime } = await setup();
     const unknown = await app.inject({
       method: 'POST',
       url: '/commands',
@@ -106,13 +118,13 @@ describe('Agent Host boundary', () => {
       },
     });
     expect(arbitraryPath.statusCode).toBe(400);
-    expect(executionManager.execute).not.toHaveBeenCalled();
+    expect(runtime.execute).not.toHaveBeenCalled();
     await app.close();
   });
 
   it('returns a capability error instead of a generic server failure', async () => {
-    const { app, executionManager } = await setup();
-    vi.mocked(executionManager.execute).mockRejectedValueOnce(
+    const { app, runtime } = await setup();
+    vi.mocked(runtime.execute).mockRejectedValueOnce(
       new (await import('./runtime/execution-manager')).UnsupportedProviderCapabilityError(
         'structured questions',
       ),
@@ -158,7 +170,7 @@ describe('Agent Host boundary', () => {
   });
 
   it('lists models only for a registered workspace', async () => {
-    const { app, executionManager } = await setup();
+    const { app, runtime } = await setup();
     const response = await app.inject({
       method: 'GET',
       url: '/workspaces/workspace-main/models',
@@ -166,12 +178,12 @@ describe('Agent Host boundary', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject([{ id: 'gpt-6', providerId: 'openai' }]);
-    expect(executionManager.listModels).toHaveBeenCalledWith(directory);
+    expect(runtime.listModels).toHaveBeenCalledWith(directory);
     await app.close();
   });
 
   it('reconciles pending provider approvals only for a registered workspace', async () => {
-    const { app, executionManager } = await setup();
+    const { app, runtime } = await setup();
     const response = await app.inject({
       method: 'GET',
       url: '/workspaces/workspace-main/sessions/ses_1/approvals',
@@ -179,7 +191,47 @@ describe('Agent Host boundary', () => {
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ permissions: [], questions: [], status: 'running' });
-    expect(executionManager.listPendingApprovals).toHaveBeenCalledWith('ses_1');
+    expect(runtime.listPendingApprovals).toHaveBeenCalledWith('ses_1');
+    await app.close();
+  });
+
+  it('protects connection status and control endpoints with the Host secret', async () => {
+    const { app } = await setup();
+    const unauthorized = await app.inject({ method: 'GET', url: '/integrations/opencode' });
+    expect(unauthorized.statusCode).toBe(401);
+
+    const status = await app.inject({
+      method: 'GET',
+      url: '/integrations/opencode',
+      headers: { authorization: 'Bearer host-secret-123456789012345678901234' },
+    });
+    expect(status.statusCode).toBe(200);
+    expect(status.json()).toEqual({
+      state: 'connected',
+      autoConnect: true,
+      version: '2.4.5',
+    });
+    await app.close();
+  });
+
+  it('validates and applies the auto-connect preference', async () => {
+    const { app, runtime } = await setup();
+    const invalid = await app.inject({
+      method: 'PUT',
+      url: '/integrations/opencode/auto-connect',
+      headers: { authorization: 'Bearer host-secret-123456789012345678901234' },
+      payload: { enabled: 'yes' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/integrations/opencode/auto-connect',
+      headers: { authorization: 'Bearer host-secret-123456789012345678901234' },
+      payload: { enabled: false },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(runtime.setAutoConnect).toHaveBeenCalledWith(false);
     await app.close();
   });
 });

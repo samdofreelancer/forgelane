@@ -12,7 +12,7 @@ import type { ExecutionService } from './modules/executions/execution.service';
 import type { ReviewService } from './modules/reviews/review.service';
 
 export interface ServerDependencies {
-  projects: Pick<ProjectRepository, 'list' | 'create' | 'getById'>;
+  projects: Pick<ProjectRepository, 'list' | 'create' | 'getById' | 'delete'>;
   tasks: Pick<TaskRepository, 'create' | 'getById' | 'listByProject' | 'updateContent' | 'save'>;
   labels: Pick<ProjectLabelRepository, 'listByProject' | 'create' | 'update' | 'delete'>;
   events: Pick<EventRepository, 'listAfter'>;

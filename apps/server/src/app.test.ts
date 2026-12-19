@@ -64,6 +64,26 @@ describe('HTTP API', () => {
         }),
         sendMessage: vi.fn().mockResolvedValue({ messageId: 'msg-1' }),
         stopSession: vi.fn().mockResolvedValue({ stopped: true }),
+        getOpenCodeStatus: vi.fn().mockResolvedValue({
+          state: 'connected',
+          autoConnect: true,
+          version: '2.4.5',
+          activeExecutions: 0,
+        }),
+        connectOpenCode: vi.fn().mockResolvedValue({
+          state: 'connected',
+          autoConnect: false,
+          version: '2.4.5',
+        }),
+        disconnectOpenCode: vi.fn().mockResolvedValue({
+          state: 'disconnected',
+          autoConnect: false,
+        }),
+        setOpenCodeAutoConnect: vi.fn().mockResolvedValue({
+          state: 'connected',
+          autoConnect: true,
+          version: '2.4.5',
+        }),
       },
       approvalService: {
         listPending: vi.fn().mockResolvedValue([]),
@@ -384,6 +404,47 @@ describe('HTTP API', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual([{ workspaceId: 'workspace-main' }]);
     expect(response.body).not.toContain('D:\\');
+  });
+
+  it('returns global OpenCode connection status and active execution count', async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/integrations/opencode' });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      state: 'connected',
+      autoConnect: true,
+      version: '2.4.5',
+      activeExecutions: 0,
+    });
+    expect(dependencies.executionService.getOpenCodeStatus).toHaveBeenCalledOnce();
+  });
+
+  it('proxies OpenCode connect and auto-connect actions', async () => {
+    const connect = await app.inject({
+      method: 'POST',
+      url: '/api/integrations/opencode/connect',
+    });
+    const autoConnect = await app.inject({
+      method: 'PUT',
+      url: '/api/integrations/opencode/auto-connect',
+      payload: { enabled: true },
+    });
+
+    expect(connect.statusCode).toBe(200);
+    expect(autoConnect.statusCode).toBe(200);
+    expect(dependencies.executionService.connectOpenCode).toHaveBeenCalledOnce();
+    expect(dependencies.executionService.setOpenCodeAutoConnect).toHaveBeenCalledWith(true);
+  });
+
+  it('rejects invalid auto-connect settings', async () => {
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/api/integrations/opencode/auto-connect',
+      payload: { enabled: 'true' },
+    });
+
+    expect(response.statusCode).toBe(400);
+    expect(dependencies.executionService.setOpenCodeAutoConnect).not.toHaveBeenCalled();
   });
 
   it('sends a follow-up message to the internal ForgeLane session', async () => {
