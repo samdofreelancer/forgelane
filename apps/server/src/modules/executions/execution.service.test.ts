@@ -56,6 +56,7 @@ function setup() {
         execution: { ...execution, status: 'failed' },
         task: { ...task, status: 'review' },
       }),
+      countActive: vi.fn().mockResolvedValue(0),
     },
     sessions: {
       getById: vi.fn().mockResolvedValue(session),
@@ -71,6 +72,25 @@ function setup() {
       command: vi.fn().mockResolvedValue({ sessionId: session.providerSessionId }),
       listModels: vi.fn().mockResolvedValue([]),
       listWorkspaces: vi.fn().mockResolvedValue([]),
+      getOpenCodeStatus: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: true,
+        version: '2.4.5',
+      }),
+      connectOpenCode: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: false,
+        version: '2.4.5',
+      }),
+      disconnectOpenCode: vi.fn().mockResolvedValue({
+        state: 'disconnected',
+        autoConnect: false,
+      }),
+      setOpenCodeAutoConnect: vi.fn().mockResolvedValue({
+        state: 'connected',
+        autoConnect: true,
+        version: '2.4.5',
+      }),
     },
   };
   return dependencies;
@@ -193,5 +213,62 @@ describe('ExecutionService', () => {
       text: 'Please add integration tests',
     });
     expect(result.alreadyRunning).toBe(false);
+  });
+
+  it('refuses to disconnect OpenCode while executions are active', async () => {
+    const dependencies = setup();
+    dependencies.executions.countActive.mockResolvedValue(2);
+    const service = new ExecutionService(dependencies, () => execution.id);
+
+    await expect(service.disconnectOpenCode()).rejects.toMatchObject({
+      status: 409,
+      code: 'active_executions',
+    });
+    expect(dependencies.host.disconnectOpenCode).not.toHaveBeenCalled();
+  });
+
+  it('disconnects and disables auto-connect when no execution is active', async () => {
+    const dependencies = setup();
+    const service = new ExecutionService(dependencies, () => execution.id);
+
+    await expect(service.disconnectOpenCode()).resolves.toMatchObject({
+      state: 'disconnected',
+      autoConnect: false,
+      activeExecutions: 0,
+    });
+    expect(dependencies.host.disconnectOpenCode).toHaveBeenCalledOnce();
+  });
+
+  it('includes the active execution count in successful connection responses', async () => {
+    const dependencies = setup();
+    dependencies.executions.countActive.mockResolvedValue(3);
+    const service = new ExecutionService(dependencies, () => execution.id);
+
+    await expect(service.connectOpenCode()).resolves.toMatchObject({
+      state: 'connected',
+      activeExecutions: 3,
+    });
+  });
+
+  it('serializes task starts with disconnect so a new execution cannot race past the active check', async () => {
+    const dependencies = setup();
+    dependencies.executions.countActive.mockResolvedValue(1);
+    let finishCreate!: (result: { executionId: string; sessionId: string }) => void;
+    dependencies.host.createExecution.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishCreate = resolve;
+        }),
+    );
+    const service = new ExecutionService(dependencies, () => execution.id);
+
+    const starting = service.startTask(task.id);
+    await vi.waitFor(() => expect(dependencies.host.createExecution).toHaveBeenCalledOnce());
+    const disconnecting = service.disconnectOpenCode();
+    finishCreate({ executionId: execution.id, sessionId: session.providerSessionId });
+
+    await starting;
+    await expect(disconnecting).rejects.toMatchObject({ code: 'active_executions' });
+    expect(dependencies.host.disconnectOpenCode).not.toHaveBeenCalled();
   });
 });

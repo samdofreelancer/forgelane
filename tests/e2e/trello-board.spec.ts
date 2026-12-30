@@ -172,7 +172,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   expect(lightBackdrop).not.toBe('rgba(0, 0, 0, 0)');
   expect(lightSurface).not.toBe(lightBackdrop);
   await page.evaluate(() => {
-    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.setAttribute('data-theme', 'dark');
   });
   const darkBackdrop = await createBackdrop.evaluate(
     (element) => getComputedStyle(element).backgroundColor,
@@ -183,7 +183,7 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
   expect(darkBackdrop).not.toBe(lightBackdrop);
   expect(darkSurface).not.toBe(lightSurface);
   await page.evaluate(() => {
-    document.documentElement.dataset.theme = 'light';
+    document.documentElement.setAttribute('data-theme', 'light');
   });
   await page.getByLabel('Task title').fill('Created through board dialog');
   await page.getByLabel('Description').fill('Server-confirmed create flow');
@@ -290,6 +290,8 @@ test('Trello-inspired board persists card metadata, filters results and keeps ex
     .locator('.kanban-board')
     .evaluate((board) => board.scrollWidth > board.clientWidth);
   expect(desktopBoardOverflow).toBe(false);
+  await expect(page.getByText('Scroll horizontally to see all five lanes.')).toHaveCount(0);
+  await expect(page.locator('.kanban-board-wrap')).not.toHaveClass(/can-scroll-right/);
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   expect(
     await page.locator('.kanban-board').evaluate((board) => board.scrollWidth <= board.clientWidth),

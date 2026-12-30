@@ -20,14 +20,8 @@
       "icon": "person",
       "label": "Người dùng",
       "sublabel": "trình duyệt",
-      "pos": [
-        40,
-        120
-      ],
-      "size": [
-        124,
-        62
-      ],
+      "pos": [40, 120],
+      "size": [124, 62],
       "sources": [
         {
           "path": "README.md",
@@ -42,14 +36,8 @@
       "label": "ForgeLane Web",
       "sublabel": "React 19 + Vite",
       "tag": "apps/web",
-      "pos": [
-        220,
-        120
-      ],
-      "size": [
-        146,
-        66
-      ],
+      "pos": [220, 120],
+      "size": [146, 66],
       "sources": [
         {
           "path": "apps/web/package.json",
@@ -74,14 +62,8 @@
       "label": "ForgeLane Server",
       "sublabel": "Fastify API :3001",
       "tag": "apps/server",
-      "pos": [
-        426,
-        120
-      ],
-      "size": [
-        152,
-        66
-      ],
+      "pos": [426, 120],
+      "size": [152, 66],
       "sources": [
         {
           "path": "apps/server/src/app.ts",
@@ -106,14 +88,8 @@
       "label": "Agent Host",
       "sublabel": "Fastify :4321",
       "tag": "apps/host",
-      "pos": [
-        640,
-        120
-      ],
-      "size": [
-        146,
-        66
-      ],
+      "pos": [640, 120],
+      "size": [146, 66],
       "sources": [
         {
           "path": "apps/host/src/main.ts",
@@ -138,14 +114,8 @@
       "label": "OpenCode",
       "sublabel": "agent runtime :28894",
       "tag": "dịch vụ ngoài",
-      "pos": [
-        860,
-        120
-      ],
-      "size": [
-        150,
-        66
-      ],
+      "pos": [860, 120],
+      "size": [150, 66],
       "sources": [
         {
           "path": "apps/host/src/main.ts",
@@ -165,14 +135,8 @@
       "label": "PostgreSQL 16",
       "sublabel": "task · session · approval",
       "tag": "Docker volume",
-      "pos": [
-        426,
-        440
-      ],
-      "size": [
-        152,
-        66
-      ],
+      "pos": [426, 440],
+      "size": [152, 66],
       "sources": [
         {
           "path": "docker-compose.yml",
@@ -198,14 +162,8 @@
       "label": "Repository",
       "sublabel": "agent đọc/ghi mã nguồn",
       "tag": "workspace",
-      "pos": [
-        640,
-        280
-      ],
-      "size": [
-        146,
-        66
-      ],
+      "pos": [640, 280],
+      "size": [146, 66],
       "sources": [
         {
           "path": "apps/host/src/runtime/workspace-registry.ts",
@@ -224,9 +182,7 @@
     {
       "kind": "region",
       "label": "Docker Desktop — PostgreSQL 16",
-      "wraps": [
-        "postgres"
-      ],
+      "wraps": ["postgres"],
       "pad": 18
     }
   ],

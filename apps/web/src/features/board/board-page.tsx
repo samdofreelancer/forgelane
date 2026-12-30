@@ -45,6 +45,7 @@ export function BoardPage({ projectId }: { projectId: string }) {
   const [dragOverStatus, setDragOverStatus] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [boardElement, setBoardElement] = useState<HTMLElement | null>(null);
+  const [boardHasOverflow, setBoardHasOverflow] = useState(false);
   const [boardCanScrollRight, setBoardCanScrollRight] = useState(false);
   const today = getLocalDateString();
   const tasks = useQuery({
@@ -70,14 +71,23 @@ export function BoardPage({ projectId }: { projectId: string }) {
     const board = boardElement;
     if (!board) return;
     const updateOverflow = () => {
-      setBoardCanScrollRight(board.scrollWidth - board.clientWidth - board.scrollLeft > 2);
+      const hasOverflow = board.scrollWidth - board.clientWidth > 2;
+      setBoardHasOverflow(hasOverflow);
+      setBoardCanScrollRight(
+        hasOverflow && board.scrollWidth - board.clientWidth - board.scrollLeft > 2,
+      );
     };
     updateOverflow();
     board.addEventListener('scroll', updateOverflow, { passive: true });
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateOverflow);
+    window.addEventListener('resize', updateOverflow);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateOverflow);
     observer?.observe(board);
+    if (board.parentElement) observer?.observe(board.parentElement);
+    for (const lane of Array.from(board.children)) observer?.observe(lane);
     return () => {
       board.removeEventListener('scroll', updateOverflow);
+      window.removeEventListener('resize', updateOverflow);
       observer?.disconnect();
     };
   }, [boardElement]);
@@ -224,15 +234,25 @@ export function BoardPage({ projectId }: { projectId: string }) {
               onChange={setFilters}
               onManageLabels={() => setShowLabelManager(true)}
             />
-            {moveError && <p className="error-text" role="alert">Could not move task: {moveError}</p>}
-            <p className="board-scroll-hint">Scroll horizontally to see all five lanes.</p>
+            {moveError && (
+              <p className="error-text" role="alert">
+                Could not move task: {moveError}
+              </p>
+            )}
+            {boardHasOverflow && (
+              <p className="board-scroll-hint">Scroll horizontally to see all five lanes.</p>
+            )}
             {labels.isError && (
               <p className="error-text" role="alert">
                 Could not load project labels. {labels.error.message}
               </p>
             )}
             <div className={`kanban-board-wrap${boardCanScrollRight ? ' can-scroll-right' : ''}`}>
-              <section className="kanban-board" aria-label="Project task board" ref={setBoardElement}>
+              <section
+                className="kanban-board"
+                aria-label="Project task board"
+                ref={setBoardElement}
+              >
                 {columns.map((column) => {
                   const laneTasks = visibleTasks.filter((task) => task.status === column.status);
                   const items = sortBoardTasks(laneTasks, sortByStatus[column.status] ?? 'default');
@@ -300,7 +320,10 @@ export function BoardPage({ projectId }: { projectId: string }) {
                               event.dataTransfer.setData('text/plain', task.id);
                               setDraggedTaskId(task.id);
                             }}
-                            onDragEnd={() => { setDraggedTaskId(null); setDragOverStatus(null); }}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setDragOverStatus(null);
+                            }}
                           />
                         ))}
                         {items.length === 0 && (

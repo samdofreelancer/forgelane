@@ -9,15 +9,10 @@ describe('execution routes', () => {
     const executionService = {
       listModelsForTask: vi
         .fn()
-        .mockRejectedValue(
-          new AgentHostError(404, 'workspace_not_found', 'Workspace not found'),
-        ),
+        .mockRejectedValue(new AgentHostError(404, 'workspace_not_found', 'Workspace not found')),
     };
     const app = Fastify();
-    await registerExecutionRoutes(
-      app,
-      { executionService } as unknown as ServerDependencies,
-    );
+    await registerExecutionRoutes(app, { executionService } as unknown as ServerDependencies);
 
     const response = await app.inject({
       method: 'GET',

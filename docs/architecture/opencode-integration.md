@@ -16,6 +16,19 @@ The HTTP client is created with OpenCode.make from @opencode/client. OpenCode's 
 
 The Agent Host binds to 127.0.0.1 by default. Remote access should be provided through a trusted HTTPS reverse proxy or Tailscale Serve, not by exposing the Host's plain HTTP listener directly to a LAN.
 
+## User-managed connection
+
+The Settings page exposes one global OpenCode connection for all workspaces registered with the Agent Host. The browser calls the Server; the Server uses its Host-authenticated client to proxy status and control requests. The browser never receives the Host token, OpenCode password, or a password-bearing connection URL.
+
+The Host persists `openCodeAutoConnect` in its application state file. `FORGELANE_HOST_STATE_PATH` can override the default `~/.forgelane/agent-host-state.json`. A missing state file defaults auto-connect to enabled for compatibility. Docker Compose stores this file in the `forgelane-host-data` volume.
+
+- Enabling Auto-connect persists the preference and attempts to connect immediately; an enabled preference is retried at the next Host startup.
+- Connect attaches to the configured OpenCode service using the existing CLI discovery/start flow or the existing environment-based connection override. Manual Connect does not enable Auto-connect.
+- Disconnect disables Auto-connect and closes ForgeLane's provider client and event forwarder. It does not stop the shared OpenCode service.
+- Disconnect is rejected while any ForgeLane execution is starting or running. The user must let the execution finish or stop it through its task workflow first.
+- The Agent Host remains available when OpenCode is disconnected or unavailable. Provider-dependent operations return an explicit unavailable error, while status distinguishes Host reachability from OpenCode connection state.
+- Host status includes connection state, optional version, auto-connect preference, and a safe message; it never includes OpenCode credentials.
+
 ## Supported API operations used by the adapter
 
 | ForgeLane capability | OpenCode API |

@@ -102,6 +102,60 @@ describe('AgentHostClient', () => {
     );
   });
 
+  it('proxies OpenCode controls using the Host token and validates status', async () => {
+    const status = { state: 'connected', autoConnect: true, version: '2.4.5' };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(status), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ state: 'disconnected', autoConnect: false }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    const client = new AgentHostClient({
+      baseUrl: 'http://127.0.0.1:4321',
+      token: 'host-secret-123456789012345678901234',
+      fetcher,
+    });
+
+    await expect(client.getOpenCodeStatus()).resolves.toEqual(status);
+    await client.setOpenCodeAutoConnect(false);
+
+    expect(fetcher).toHaveBeenLastCalledWith(
+      'http://127.0.0.1:4321/integrations/opencode/auto-connect',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: { authorization: 'Bearer host-secret-123456789012345678901234' },
+        body: '{"enabled":false}',
+      }),
+    );
+  });
+
+  it('rejects unexpected secret fields in Host connection status', async () => {
+    const client = new AgentHostClient({
+      baseUrl: 'http://127.0.0.1:4321',
+      token: 'host-secret-123456789012345678901234',
+      fetcher: vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            state: 'connected',
+            autoConnect: true,
+            password: 'must-not-be-returned',
+          }),
+          { status: 200 },
+        ),
+      ),
+    });
+
+    await expect(client.getOpenCodeStatus()).rejects.toThrow();
+  });
+
   it('surfaces Host errors with their HTTP status and safe error code', async () => {
     const client = new AgentHostClient({
       baseUrl: 'http://127.0.0.1:4321',
@@ -119,6 +173,20 @@ describe('AgentHostClient', () => {
     await expect(client.listWorkspaces()).rejects.toMatchObject({
       status: 501,
       code: 'unsupported_capability',
+    });
+  });
+
+  it('reports transport failures as a safe Host-unavailable error', async () => {
+    const client = new AgentHostClient({
+      baseUrl: 'http://127.0.0.1:4321',
+      token: 'host-secret-123456789012345678901234',
+      fetcher: vi.fn().mockRejectedValue(new TypeError('fetch failed')),
+    });
+
+    await expect(client.getOpenCodeStatus()).rejects.toMatchObject({
+      status: 502,
+      code: 'agent_host_unavailable',
+      message: 'Agent Host is unavailable. Check that it is running, then retry.',
     });
   });
 });

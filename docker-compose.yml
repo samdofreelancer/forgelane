@@ -52,12 +52,14 @@ services:
       FORGELANE_HOST_TOKEN: ${FORGELANE_HOST_TOKEN:-}
       FORGELANE_SERVER_URL: http://server:3001
       FORGELANE_WORKSPACES: '{"workspace-main":"/workspace"}'
+      FORGELANE_HOST_STATE_PATH: /var/lib/forgelane/agent-host-state.json
       OPENCODE_BASE_URL: http://host.docker.internal:28894
       OPENCODE_PASSWORD: ${OPENCODE_PASSWORD:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - ${FORGELANE_WORKSPACE_PATH:-.}:/workspace:rw
+      - forgelane-host-data:/var/lib/forgelane
     depends_on:
       server:
         condition: service_started
@@ -80,3 +82,4 @@ services:
 
 volumes:
   forgelane-postgres-data:
+  forgelane-host-data:

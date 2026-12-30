@@ -1,8 +1,8 @@
-import { OpenCodeProvider } from '@forgelane/opencode-adapter';
 import { HostAuth } from './host-auth';
 import { buildHostServer } from './host-server';
-import { HttpHostEventSink, ProviderEventForwarder } from './runtime/event-forwarder';
-import { ExecutionManager } from './runtime/execution-manager';
+import { HttpHostEventSink } from './runtime/event-forwarder';
+import { FileHostStateStore } from './runtime/host-state-store';
+import { OpenCodeRuntime } from './runtime/opencode-runtime';
 import { OpenCodeServiceConnection } from './runtime/opencode-service-connection';
 import { WorkspaceRegistry } from './runtime/workspace-registry';
 
@@ -31,35 +31,32 @@ async function start(): Promise<void> {
   if (configuredUrl && !configuredPassword) {
     throw new Error('OPENCODE_BASE_URL requires OPENCODE_PASSWORD');
   }
-  const connection =
-    configuredUrl && configuredPassword
-      ? { baseUrl: configuredUrl, password: configuredPassword }
-      : await new OpenCodeServiceConnection({
-          command: String(Reflect.get(process.env, 'OPENCODE_BIN') ?? 'opencode'),
-        }).connect();
-
-  const provider = OpenCodeProvider.connect(connection);
-  const executionManager = new ExecutionManager(provider);
   const serverUrl = Reflect.get(process.env, 'FORGELANE_SERVER_URL') as string | undefined;
-  const eventForwarder = serverUrl
-    ? new ProviderEventForwarder(provider, new HttpHostEventSink({ serverUrl, hostToken: secret }))
-    : undefined;
-  const forwarding = eventForwarder?.run().catch((error: unknown) => {
-    process.stderr.write(`Host event forwarding stopped: ${String(error)}\n`);
+  const serviceConnection = new OpenCodeServiceConnection({
+    command: String(Reflect.get(process.env, 'OPENCODE_BIN') ?? 'opencode'),
+  });
+  const runtime = new OpenCodeRuntime({
+    stateStore: new FileHostStateStore(),
+    connectService: async () =>
+      configuredUrl && configuredPassword
+        ? { baseUrl: configuredUrl, password: configuredPassword }
+        : serviceConnection.connect(),
+    ...(serverUrl ? { eventSink: new HttpHostEventSink({ serverUrl, hostToken: secret }) } : {}),
   });
 
   const app = await buildHostServer({
     auth: new HostAuth(secret),
     workspaces,
-    executionManager,
+    runtime,
   });
 
   app.addHook('onClose', async () => {
-    eventForwarder?.stop();
-    await forwarding;
-    await provider.close();
+    await runtime.close();
   });
   await app.listen({ host: bindAddress, port });
+  void runtime.initialize().catch((error: unknown) => {
+    process.stderr.write(`OpenCode runtime initialization failed: ${String(error)}\n`);
+  });
 }
 
 start().catch((error: unknown) => {

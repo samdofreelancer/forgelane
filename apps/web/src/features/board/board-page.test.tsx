@@ -71,19 +71,41 @@ describe('kanban board', () => {
     expect(startAction.classList.contains('task-card-footer-action')).toBe(true);
     expect(workspaceAction.classList.contains('task-card-footer-action')).toBe(true);
     expect(screen.getAllByText('+ Due date')).toHaveLength(2);
-    expect(screen.getAllByText('+ Due date')[0]?.closest('label')?.classList.contains('due-unset')).toBe(true);
-    expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy();
+    expect(
+      screen.getAllByText('+ Due date')[0]?.closest('label')?.classList.contains('due-unset'),
+    ).toBe(true);
+    expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull();
 
     const board = screen.getByRole('region', { name: 'Project task board' });
     Object.defineProperties(board, {
-      scrollWidth: { configurable: true, value: 1400 },
+      scrollWidth: { configurable: true, writable: true, value: 500 },
       clientWidth: { configurable: true, value: 500 },
       scrollLeft: { configurable: true, writable: true, value: 0 },
     });
+    fireEvent(window, new Event('resize'));
+    expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull();
+
+    Object.defineProperty(board, 'scrollWidth', {
+      configurable: true,
+      writable: true,
+      value: 1400,
+    });
+    fireEvent(window, new Event('resize'));
+    await waitFor(() =>
+      expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy(),
+    );
     fireEvent.scroll(board);
     expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(true);
     Object.defineProperty(board, 'scrollLeft', { configurable: true, writable: true, value: 900 });
     fireEvent.scroll(board);
+    expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(false);
+    expect(screen.getByText('Scroll horizontally to see all five lanes.')).toBeTruthy();
+
+    Object.defineProperty(board, 'scrollWidth', { configurable: true, writable: true, value: 500 });
+    fireEvent(window, new Event('resize'));
+    await waitFor(() =>
+      expect(screen.queryByText('Scroll horizontally to see all five lanes.')).toBeNull(),
+    );
     expect(board.parentElement?.classList.contains('can-scroll-right')).toBe(false);
   });
 
@@ -105,12 +127,18 @@ describe('kanban board', () => {
     };
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required')) return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url.includes('/api/action-required'))
+        return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/labels')) return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/tasks') && init?.method === 'POST') {
-        return Promise.resolve(new Response(JSON.stringify({ session: { id: 'session-1' }, alreadyRunning: false }), { status: 201 }));
+        return Promise.resolve(
+          new Response(JSON.stringify({ session: { id: 'session-1' }, alreadyRunning: false }), {
+            status: 201,
+          }),
+        );
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
       if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
@@ -125,40 +153,67 @@ describe('kanban board', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: `Start session for ${task.title}` }));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/executions`,
-      expect.objectContaining({ method: 'POST', body: '{}' }),
-    ));
-    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({
-      to: '/tasks/$taskId',
-      params: { taskId },
-    }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/executions`,
+        expect.objectContaining({ method: 'POST', body: '{}' }),
+      ),
+    );
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: '/tasks/$taskId',
+        params: { taskId },
+      }),
+    );
   });
 
   it('moves an Open card to In Progress through the execution lifecycle when dropped', async () => {
     const projectId = '11111111-1111-4111-8111-111111111111';
     const taskId = 'abababab-abab-4bab-8bab-abababababab';
     let task = {
-      id: taskId, projectId, title: 'Drag me', description: null, checklist: [], labels: [], dueDate: null,
-      status: 'open', currentExecutionId: null as string | null,
-      createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+      id: taskId,
+      projectId,
+      title: 'Drag me',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'open',
+      currentExecutionId: null as string | null,
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
     };
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required')) return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url.includes('/api/action-required'))
+        return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/labels')) return Promise.resolve(new Response('[]', { status: 200 }));
       if (url === `/api/tasks/${taskId}/executions` && init?.method === 'POST') {
-        task = { ...task, status: 'in_progress', currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' };
-        return Promise.resolve(new Response(JSON.stringify({ session: { id: 'session-1' }, alreadyRunning: false }), { status: 201 }));
+        task = {
+          ...task,
+          status: 'in_progress',
+          currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        };
+        return Promise.resolve(
+          new Response(JSON.stringify({ session: { id: 'session-1' }, alreadyRunning: false }), {
+            status: 201,
+          }),
+        );
       }
-      if (url === `/api/tasks/${taskId}` && !init?.method) return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      if (url === `/api/tasks/${taskId}` && !init?.method)
+        return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
       if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={projectId} /></QueryClientProvider>);
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={projectId} />
+      </QueryClientProvider>,
+    );
 
     const cardButton = await screen.findByRole('button', { name: 'Open task Drag me' });
     const card = cardButton.closest('article');
@@ -169,47 +224,76 @@ describe('kanban board', () => {
     fireEvent.dragOver(targetLane, { dataTransfer });
     fireEvent.drop(targetLane, { dataTransfer });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/executions`, expect.objectContaining({ method: 'POST' }),
-    ));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/executions`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
     expect(task.status).toBe('in_progress');
     expect(fetchMock).toHaveBeenCalledWith(`/api/tasks/${taskId}`, expect.any(Object));
     expect(await screen.findByRole('button', { name: 'Open task Drag me' })).toBeTruthy();
-    await waitFor(() => expect(screen.getByLabelText('In Progress tasks').textContent).toContain('Drag me'));
+    await waitFor(() =>
+      expect(screen.getByLabelText('In Progress tasks').textContent).toContain('Drag me'),
+    );
   });
 
   it('approves a Review card when dropped in Done and keeps updatedAt as a Date', async () => {
     const taskId = 'abababab-abab-4bab-8bab-abababababab';
     const projectId = '11111111-1111-4111-8111-111111111111';
     const reviewTask = {
-      id: taskId, projectId, title: 'Approve me', description: null, checklist: [], labels: [], dueDate: null,
-      status: 'review', currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+      id: taskId,
+      projectId,
+      title: 'Approve me',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'review',
+      currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
     };
     let currentTask = reviewTask;
     const doneTask = { ...reviewTask, status: 'done', updatedAt: '2026-12-18T01:00:00.000Z' };
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required') || url.endsWith('/labels') || url === '/api/projects')
+      if (
+        url.includes('/api/action-required') ||
+        url.endsWith('/labels') ||
+        url === '/api/projects'
+      )
         return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/review/approve') && init?.method === 'POST') {
         currentTask = doneTask;
         return Promise.resolve(new Response(JSON.stringify(doneTask), { status: 200 }));
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={projectId} /></QueryClientProvider>);
-    const card = (await screen.findByRole('button', { name: 'Open task Approve me' })).closest('article')!;
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={projectId} />
+      </QueryClientProvider>,
+    );
+    const card = (await screen.findByRole('button', { name: 'Open task Approve me' })).closest(
+      'article',
+    )!;
     const dataTransfer = { effectAllowed: '', setData: vi.fn(), getData: vi.fn(() => taskId) };
     fireEvent.dragStart(card, { dataTransfer });
     fireEvent.drop(screen.getByLabelText('Done tasks'), { dataTransfer });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/review/approve`, expect.objectContaining({ method: 'POST' }),
-    ));
-    await waitFor(() => expect(screen.getByLabelText('Done tasks').textContent).toContain('Approve me'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/review/approve`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Done tasks').textContent).toContain('Approve me'),
+    );
     expect(client.getQueryData<Task[]>(['tasks', projectId])?.[0]?.updatedAt).toBeInstanceOf(Date);
   });
 
@@ -217,36 +301,65 @@ describe('kanban board', () => {
     const taskId = 'abababab-abab-4bab-8bab-abababababab';
     const projectId = '11111111-1111-4111-8111-111111111111';
     const reviewTask = {
-      id: taskId, projectId, title: 'Monitor me', description: null, checklist: [], labels: [], dueDate: null,
-      status: 'review', currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+      id: taskId,
+      projectId,
+      title: 'Monitor me',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'review',
+      currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
     };
     let currentTask = reviewTask;
-    const monitoringTask = { ...reviewTask, status: 'monitoring', updatedAt: '2026-12-18T01:00:00.000Z' };
+    const monitoringTask = {
+      ...reviewTask,
+      status: 'monitoring',
+      updatedAt: '2026-12-18T01:00:00.000Z',
+    };
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required') || url.endsWith('/labels') || url === '/api/projects')
+      if (
+        url.includes('/api/action-required') ||
+        url.endsWith('/labels') ||
+        url === '/api/projects'
+      )
         return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/transitions') && init?.method === 'POST') {
         currentTask = monitoringTask;
         return Promise.resolve(new Response(JSON.stringify(monitoringTask), { status: 200 }));
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={projectId} /></QueryClientProvider>);
-    const card = (await screen.findByRole('button', { name: 'Open task Monitor me' })).closest('article')!;
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={projectId} />
+      </QueryClientProvider>,
+    );
+    const card = (await screen.findByRole('button', { name: 'Open task Monitor me' })).closest(
+      'article',
+    )!;
     const dataTransfer = { effectAllowed: '', setData: vi.fn(), getData: vi.fn(() => taskId) };
     fireEvent.dragStart(card, { dataTransfer });
     fireEvent.drop(screen.getByLabelText('Monitoring tasks'), { dataTransfer });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/transitions`, expect.objectContaining({
-        method: 'POST', body: JSON.stringify({ command: 'manual_move', targetStatus: 'monitoring' }),
-      }),
-    ));
-    await waitFor(() => expect(screen.getByLabelText('Monitoring tasks').textContent).toContain('Monitor me'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/transitions`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ command: 'manual_move', targetStatus: 'monitoring' }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Monitoring tasks').textContent).toContain('Monitor me'),
+    );
     expect(client.getQueryData<Task[]>(['tasks', projectId])?.[0]?.updatedAt).toBeInstanceOf(Date);
   });
 
@@ -262,76 +375,142 @@ describe('kanban board', () => {
     const taskId = 'abababab-abab-4bab-8bab-abababababab';
     const projectId = '11111111-1111-4111-8111-111111111111';
     const initialTask = {
-      id: taskId, projectId, title: `Move ${from} to ${to}`, description: null, checklist: [], labels: [], dueDate: null,
-      status: from, currentExecutionId: from === 'open' ? null : 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+      id: taskId,
+      projectId,
+      title: `Move ${from} to ${to}`,
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: from,
+      currentExecutionId: from === 'open' ? null : 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
     };
     const movedTask = { ...initialTask, status: to, updatedAt: '2026-12-18T01:00:00.000Z' };
     let currentTask: typeof initialTask | typeof movedTask = initialTask;
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required') || url.endsWith('/labels') || url === '/api/projects')
+      if (
+        url.includes('/api/action-required') ||
+        url.endsWith('/labels') ||
+        url === '/api/projects'
+      )
         return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/transitions') && init?.method === 'POST') {
         currentTask = movedTask;
         return Promise.resolve(new Response(JSON.stringify(movedTask), { status: 200 }));
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={projectId} /></QueryClientProvider>);
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={projectId} />
+      </QueryClientProvider>,
+    );
 
-    const card = (await screen.findByRole('button', { name: `Open task ${initialTask.title}` })).closest('article')!;
+    const card = (
+      await screen.findByRole('button', { name: `Open task ${initialTask.title}` })
+    ).closest('article')!;
     const dataTransfer = { effectAllowed: '', setData: vi.fn(), getData: vi.fn(() => taskId) };
     fireEvent.dragStart(card, { dataTransfer });
-    fireEvent.drop(screen.getByLabelText(`${to === 'in_progress' ? 'In Progress' : to[0]!.toUpperCase() + to.slice(1)} tasks`), { dataTransfer });
+    fireEvent.drop(
+      screen.getByLabelText(
+        `${to === 'in_progress' ? 'In Progress' : to[0]!.toUpperCase() + to.slice(1)} tasks`,
+      ),
+      { dataTransfer },
+    );
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/transitions`, expect.objectContaining({
-        method: 'POST', body: JSON.stringify({ command: 'manual_move', targetStatus: to }),
-      }),
-    ));
-    await waitFor(() => expect(screen.getByLabelText(
-      `${to === 'in_progress' ? 'In Progress' : to[0]!.toUpperCase() + to.slice(1)} tasks`,
-    ).textContent).toContain(initialTask.title));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/transitions`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ command: 'manual_move', targetStatus: to }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByLabelText(
+          `${to === 'in_progress' ? 'In Progress' : to[0]!.toUpperCase() + to.slice(1)} tasks`,
+        ).textContent,
+      ).toContain(initialTask.title),
+    );
   });
 
   it('reopens a Done card into Open and clears its previous execution', async () => {
     const taskId = 'abababab-abab-4bab-8bab-abababababab';
     const projectId = '11111111-1111-4111-8111-111111111111';
     const doneTask = {
-      id: taskId, projectId, title: 'Reopen me', description: null, checklist: [], labels: [], dueDate: null,
-      status: 'done', currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      createdAt: '2026-12-18T00:00:00.000Z', updatedAt: '2026-12-18T00:00:00.000Z',
+      id: taskId,
+      projectId,
+      title: 'Reopen me',
+      description: null,
+      checklist: [],
+      labels: [],
+      dueDate: null,
+      status: 'done',
+      currentExecutionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      createdAt: '2026-12-18T00:00:00.000Z',
+      updatedAt: '2026-12-18T00:00:00.000Z',
     };
-    const openTask = { ...doneTask, status: 'open', currentExecutionId: null, updatedAt: '2026-12-18T01:00:00.000Z' };
+    const openTask = {
+      ...doneTask,
+      status: 'open',
+      currentExecutionId: null,
+      updatedAt: '2026-12-18T01:00:00.000Z',
+    };
     let currentTask: typeof doneTask | typeof openTask = doneTask;
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required') || url.endsWith('/labels') || url === '/api/projects')
+      if (
+        url.includes('/api/action-required') ||
+        url.endsWith('/labels') ||
+        url === '/api/projects'
+      )
         return Promise.resolve(new Response('[]', { status: 200 }));
-      if (url.endsWith('/transitions') && init?.method === 'POST' && init.body === JSON.stringify({ command: 'reopen_task' })) {
+      if (
+        url.endsWith('/transitions') &&
+        init?.method === 'POST' &&
+        init.body === JSON.stringify({ command: 'reopen_task' })
+      ) {
         currentTask = openTask;
         return Promise.resolve(new Response(JSON.stringify(openTask), { status: 200 }));
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([currentTask]), { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><BoardPage projectId={projectId} /></QueryClientProvider>);
-    const card = (await screen.findByRole('button', { name: 'Open task Reopen me' })).closest('article')!;
+    render(
+      <QueryClientProvider client={client}>
+        <BoardPage projectId={projectId} />
+      </QueryClientProvider>,
+    );
+    const card = (await screen.findByRole('button', { name: 'Open task Reopen me' })).closest(
+      'article',
+    )!;
     const dataTransfer = { effectAllowed: '', setData: vi.fn(), getData: vi.fn(() => taskId) };
     fireEvent.dragStart(card, { dataTransfer });
     fireEvent.drop(screen.getByLabelText('Open tasks'), { dataTransfer });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/tasks/${taskId}/transitions`, expect.objectContaining({
-        method: 'POST', body: JSON.stringify({ command: 'reopen_task' }),
-      }),
-    ));
-    await waitFor(() => expect(screen.getByLabelText('Open tasks').textContent).toContain('Reopen me'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/tasks/${taskId}/transitions`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ command: 'reopen_task' }),
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText('Open tasks').textContent).toContain('Reopen me'),
+    );
     expect(client.getQueryData<Task[]>(['tasks', projectId])?.[0]?.currentExecutionId).toBeNull();
   });
 
@@ -386,8 +565,9 @@ describe('kanban board', () => {
     expect(within(editDialog).getByText('TASK DETAILS · #44444444')).toBeTruthy();
     expect(editDialog.parentElement?.className).toContain('modal-backdrop');
     expect(editDialog.className).toContain('task-details-modal');
-    expect(screen.getByRole('link', { name: /open task workspace/i }).getAttribute('href'))
-      .toBe('/tasks/44444444-4444-4444-8444-444444444444');
+    expect(screen.getByRole('link', { name: /open task workspace/i }).getAttribute('href')).toBe(
+      '/tasks/44444444-4444-4444-8444-444444444444',
+    );
   });
 
   it('renders card labels, due-date state and checklist progress and filters visible lane counts', async () => {
@@ -443,7 +623,9 @@ describe('kanban board', () => {
     expect(dueLabel.textContent).not.toContain('Due soon');
     expect(dueLabel.parentElement?.classList.contains('task-card-due-editor')).toBe(true);
     expect(screen.getByText('1/2 checklist')).toBeTruthy();
-    expect(screen.getByText('1/2 checklist').parentElement?.classList.contains('task-card-meta-strip')).toBe(true);
+    expect(
+      screen.getByText('1/2 checklist').parentElement?.classList.contains('task-card-meta-strip'),
+    ).toBe(true);
     fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: 'no match' } });
     expect(screen.getByText('0 cards')).toBeTruthy();
     expect(screen.getByText('No matching tasks')).toBeTruthy();
@@ -536,21 +718,21 @@ describe('kanban board', () => {
     };
     let listReads = 0;
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.includes('/api/action-required'))
-          return Promise.resolve(new Response('[]', { status: 200 }));
-        if (url.endsWith('/labels')) return Promise.resolve(new Response('[]', { status: 200 }));
-        if (url === `/api/tasks/${task.id}` && init?.method === 'PATCH') {
-          task = { ...task, ...(JSON.parse(String(init.body)) as Partial<typeof task>) };
-          return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
-        }
-        if (url.endsWith('/tasks')) {
-          listReads += 1;
-          return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
-        }
-        if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
+      const url = String(input);
+      if (url.includes('/api/action-required'))
         return Promise.resolve(new Response('[]', { status: 200 }));
-      });
+      if (url.endsWith('/labels')) return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url === `/api/tasks/${task.id}` && init?.method === 'PATCH') {
+        task = { ...task, ...(JSON.parse(String(init.body)) as Partial<typeof task>) };
+        return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
+      }
+      if (url.endsWith('/tasks')) {
+        listReads += 1;
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      }
+      if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
     vi.stubGlobal('fetch', fetchMock);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -601,13 +783,15 @@ describe('kanban board', () => {
     };
     const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/api/action-required')) return Promise.resolve(new Response('[]', { status: 200 }));
+      if (url.includes('/api/action-required'))
+        return Promise.resolve(new Response('[]', { status: 200 }));
       if (url.endsWith('/labels')) return Promise.resolve(new Response('[]', { status: 200 }));
       if (url === `/api/tasks/${task.id}` && init?.method === 'PATCH') {
         task = { ...task, ...(JSON.parse(String(init.body)) as Partial<typeof task>) };
         return Promise.resolve(new Response(JSON.stringify(task), { status: 200 }));
       }
-      if (url.endsWith('/tasks')) return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
+      if (url.endsWith('/tasks'))
+        return Promise.resolve(new Response(JSON.stringify([task]), { status: 200 }));
       if (url === '/api/projects') return Promise.resolve(new Response('[]', { status: 200 }));
       return Promise.resolve(new Response('[]', { status: 200 }));
     });

@@ -1,6 +1,7 @@
 import {
   createProjectSchema,
   createTaskSchema,
+  openCodeConnectionStatusSchema,
   projectLabelSchema,
   projectSchema,
   taskSchema,
@@ -17,6 +18,7 @@ export interface ProviderModel {
   enabled: boolean;
   family?: string;
 }
+export type OpenCodeConnectionStatus = z.infer<typeof openCodeConnectionStatusSchema>;
 export interface Workspace {
   workspaceId: string;
 }
@@ -59,9 +61,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const message =
-      typeof payload === 'object' && payload !== null && 'error' in payload
-        ? String(payload.error)
-        : `Request failed with status ${response.status}`;
+      typeof payload === 'object' && payload !== null && 'message' in payload
+        ? String(payload.message)
+        : typeof payload === 'object' && payload !== null && 'error' in payload
+          ? String(payload.error)
+          : `Request failed with status ${response.status}`;
     throw new ApiError(message, response.status);
   }
   if (response.status === 204) return undefined as T;
@@ -74,11 +78,37 @@ export const apiClient = {
   async listWorkspaces(): Promise<Workspace[]> {
     return request<Workspace[]>('/api/workspaces');
   },
+  async getOpenCodeStatus(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await request<unknown>('/api/integrations/opencode'),
+    );
+  },
+  async connectOpenCode(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await request<unknown>('/api/integrations/opencode/connect', { method: 'POST' }),
+    );
+  },
+  async disconnectOpenCode(): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await request<unknown>('/api/integrations/opencode/disconnect', { method: 'POST' }),
+    );
+  },
+  async setOpenCodeAutoConnect(enabled: boolean): Promise<OpenCodeConnectionStatus> {
+    return openCodeConnectionStatusSchema.parse(
+      await request<unknown>('/api/integrations/opencode/auto-connect', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled }),
+      }),
+    );
+  },
   async createProject(input: { name: string; workspaceId?: string | null }): Promise<Project> {
     const body = createProjectSchema.parse(input);
     return projectSchema.parse(
       await request<unknown>('/api/projects', { method: 'POST', body: JSON.stringify(body) }),
     );
+  },
+  async deleteProject(projectId: string): Promise<void> {
+    await request<void>(`/api/projects/${projectId}`, { method: 'DELETE' });
   },
   async listTasks(projectId: string): Promise<Task[]> {
     return z.array(taskSchema).parse(await request<unknown>(`/api/projects/${projectId}/tasks`));
@@ -188,17 +218,21 @@ export const apiClient = {
     });
   },
   async approveReview(taskId: string) {
-    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' }));
+    return taskSchema.parse(
+      await request<unknown>(`/api/tasks/${taskId}/review/approve`, { method: 'POST' }),
+    );
   },
   async transitionTask(
     taskId: string,
     command: 'reopen_task' | 'manual_move',
     targetStatus?: Task['status'],
   ) {
-    return taskSchema.parse(await request<unknown>(`/api/tasks/${taskId}/transitions`, {
-      method: 'POST',
-      body: JSON.stringify({ command, ...(targetStatus ? { targetStatus } : {}) }),
-    }));
+    return taskSchema.parse(
+      await request<unknown>(`/api/tasks/${taskId}/transitions`, {
+        method: 'POST',
+        body: JSON.stringify({ command, ...(targetStatus ? { targetStatus } : {}) }),
+      }),
+    );
   },
   async requestChanges(
     taskId: string,
