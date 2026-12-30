@@ -156,6 +156,73 @@ describe('project list', () => {
     expect(await screen.findByText('Start with a project')).toBeTruthy();
   });
 
+  it('bulk deletes selected projects after one confirmation and refreshes the list', async () => {
+    const firstProjectId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const secondProjectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const projects = [
+      {
+        id: firstProjectId,
+        name: 'Old sandbox',
+        workspaceId: 'workspace-main',
+        createdAt: '2026-12-05T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z',
+      },
+      {
+        id: secondProjectId,
+        name: 'Demo app',
+        workspaceId: 'workspace-main',
+        createdAt: '2026-12-05T00:00:00.000Z',
+        updatedAt: '2026-12-05T00:00:00.000Z',
+      },
+    ] as const;
+    const deleted = new Set<string>();
+    const confirm = vi.fn().mockReturnValue(true);
+    vi.stubGlobal('confirm', confirm);
+    const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const project = projects.find((item) => url === `/api/projects/${item.id}`);
+      if (project && init?.method === 'DELETE') {
+        deleted.add(project.id);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url === '/api/projects')
+        return Promise.resolve(
+          new Response(JSON.stringify(projects.filter((item) => !deleted.has(item.id))), {
+            status: 200,
+          }),
+        );
+      if (url === '/api/workspaces')
+        return Promise.resolve(
+          new Response(JSON.stringify([{ workspaceId: 'workspace-main' }]), { status: 200 }),
+        );
+      if (url === '/api/action-required')
+        return Promise.resolve(new Response('[]', { status: 200 }));
+      return Promise.resolve(new Response('[]', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+
+    expect(await screen.findByText('Old sandbox')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible projects' }));
+    expect(screen.getByText('2 selected')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete 2 projects' }));
+
+    await waitFor(() => expect(deleted.size).toBe(2));
+    expect(confirm).toHaveBeenCalledWith(
+      expect.stringContaining('Permanently delete 2 selected project(s)'),
+    );
+    expect(await screen.findByText('Start with a project')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/projects/${firstProjectId}`,
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/projects/${secondProjectId}`,
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
+
   it('shows project count, filters by name or workspace, and makes genuine duplicate records distinguishable', async () => {
     const createdAt = new Date('2026-12-17T00:00:00.000Z').toISOString();
     const projects = [

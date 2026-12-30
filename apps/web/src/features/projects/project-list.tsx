@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, FolderKanban, MoreHorizontal, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Check, FolderKanban, MoreHorizontal, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
@@ -13,6 +13,9 @@ export function ProjectListPage() {
   const [sort, setSort] = useState<'updated' | 'name' | 'created'>('updated');
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(() => new Set());
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const projects = useQuery({ queryKey: ['projects'], queryFn: apiClient.listProjects });
   const workspaces = useQuery({
     queryKey: ['workspaces'],
@@ -72,6 +75,62 @@ export function ProjectListPage() {
     if (!confirmed) return;
     setDeleteError(null);
     deleteProject.mutate(project.id);
+  }
+  function toggleProjectSelection(projectId: string) {
+    setSelectedProjectIds((current) => {
+      const next = new Set(current);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  }
+  function toggleVisibleProjects() {
+    const visibleIds = visibleProjects.map((project) => project.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedProjectIds.has(id));
+    setSelectedProjectIds((current) => {
+      const next = new Set(current);
+      for (const id of visibleIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+  async function confirmBulkDelete() {
+    const selected = (projects.data ?? []).filter((project) => selectedProjectIds.has(project.id));
+    if (selected.length === 0 || isBulkDeleting) return;
+    const names = selected.map((project) => `• ${project.name}`).join('\n');
+    const confirmed = window.confirm(
+      `Permanently delete ${selected.length} selected project(s)?\n\n${names}\n\nAll tasks, labels, executions, sessions, approvals, and project history in these projects will be deleted. This cannot be undone.`,
+    );
+    if (!confirmed) return;
+    setIsBulkDeleting(true);
+    setDeleteError(null);
+    const results = await Promise.allSettled(
+      selected.map((project) => apiClient.deleteProject(project.id)),
+    );
+    const failed = results.flatMap((result, index) =>
+      result.status === 'rejected' ? [selected[index]?.name ?? 'Unknown project'] : [],
+    );
+    setSelectedProjectIds((current) => {
+      const next = new Set(current);
+      for (let index = 0; index < results.length; index += 1) {
+        const project = selected[index];
+        if (results[index]?.status === 'fulfilled' && project) next.delete(project.id);
+      }
+      return next;
+    });
+    await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    setIsBulkDeleting(false);
+    if (failed.length > 0) {
+      setDeleteError(
+        `Could not delete ${failed.length} project(s): ${failed.join(', ')}. They remain selected so you can retry.`,
+      );
+    } else {
+      setIsSelecting(false);
+      setSelectedProjectIds(new Set());
+    }
   }
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -244,7 +303,48 @@ export function ProjectListPage() {
                   ? `${visibleProjects.length} of ${projects.data.length} projects`
                   : `${projects.data.length} projects`}
               </span>
+              <button
+                type="button"
+                className="button button-quiet project-select-toggle"
+                aria-pressed={isSelecting}
+                onClick={() => {
+                  setIsSelecting((current) => !current);
+                  setSelectedProjectIds(new Set());
+                }}
+              >
+                {isSelecting ? <X size={15} /> : <Check size={15} />}
+                {isSelecting ? 'Cancel selection' : 'Select'}
+              </button>
             </fieldset>
+            {isSelecting && visibleProjects.length > 0 && (
+              <fieldset
+                className="project-bulk-toolbar"
+                aria-label="Bulk project actions"
+                style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+              >
+                <label className="project-select-all">
+                  <input
+                    type="checkbox"
+                    checked={visibleProjects.every((project) => selectedProjectIds.has(project.id))}
+                    onChange={toggleVisibleProjects}
+                    aria-label="Select all visible projects"
+                  />
+                  Select all visible
+                </label>
+                <span>{selectedProjectIds.size} selected</span>
+                <button
+                  type="button"
+                  className="button button-danger"
+                  disabled={selectedProjectIds.size === 0 || isBulkDeleting}
+                  onClick={() => void confirmBulkDelete()}
+                >
+                  <Trash2 size={15} />
+                  {isBulkDeleting
+                    ? 'Deleting…'
+                    : `Delete ${selectedProjectIds.size || ''} projects`}
+                </button>
+              </fieldset>
+            )}
             {visibleProjects.length === 0 ? (
               <div className="empty-state panel">
                 <h2>No matching projects</h2>
@@ -260,6 +360,16 @@ export function ProjectListPage() {
                     duplicateCounts.get(project.name.trim().toLocaleLowerCase()) ?? 1;
                   return (
                     <div className="project-card-wrap" key={project.id}>
+                      {isSelecting && (
+                        <label className="project-card-select">
+                          <input
+                            type="checkbox"
+                            checked={selectedProjectIds.has(project.id)}
+                            onChange={() => toggleProjectSelection(project.id)}
+                            aria-label={`Select ${project.name}`}
+                          />
+                        </label>
+                      )}
                       <a className="project-card panel" href={`/projects/${project.id}/board`}>
                         <span className="project-icon">
                           <FolderKanban size={20} />
@@ -286,35 +396,37 @@ export function ProjectListPage() {
                         </span>
                         <ArrowUpRight className="project-arrow" size={18} />
                       </a>
-                      <div className="project-card-actions">
-                        <button
-                          type="button"
-                          className="project-card-menu-trigger"
-                          aria-label={`More actions for ${project.name}`}
-                          aria-haspopup="menu"
-                          aria-expanded={openProjectMenu === project.id}
-                          onClick={() =>
-                            setOpenProjectMenu((current) =>
-                              current === project.id ? null : project.id,
-                            )
-                          }
-                        >
-                          <MoreHorizontal size={18} />
-                        </button>
-                        {openProjectMenu === project.id && (
-                          <div className="project-card-menu" role="menu">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="project-delete-action"
-                              disabled={deleteProject.isPending}
-                              onClick={() => confirmDelete(project)}
-                            >
-                              <Trash2 size={15} /> Delete project
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                      {!isSelecting && (
+                        <div className="project-card-actions">
+                          <button
+                            type="button"
+                            className="project-card-menu-trigger"
+                            aria-label={`More actions for ${project.name}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openProjectMenu === project.id}
+                            onClick={() =>
+                              setOpenProjectMenu((current) =>
+                                current === project.id ? null : project.id,
+                              )
+                            }
+                          >
+                            <MoreHorizontal size={18} />
+                          </button>
+                          {openProjectMenu === project.id && (
+                            <div className="project-card-menu" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="project-delete-action"
+                                disabled={deleteProject.isPending}
+                                onClick={() => confirmDelete(project)}
+                              >
+                                <Trash2 size={15} /> Delete project
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
