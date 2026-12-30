@@ -80,9 +80,10 @@ describe('Action Required action center', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     expect(await screen.findByText('Update board')).toBeTruthy();
     expect(screen.getByText('Choose approach')).toBeTruthy();
-    expect(screen.getAllByRole('link', { name: 'Open session' })[0]?.getAttribute('href')).toBe(
-      `/sessions/${sessionB}`,
-    );
+    const updateBoardGroup = screen.getByRole('region', { name: 'Update board' });
+    expect(
+      within(updateBoardGroup).getByRole('link', { name: 'Open session' }).getAttribute('href'),
+    ).toBe(`/sessions/${sessionB}`);
 
     fireEvent.pointerDown(document.body);
     await waitFor(() =>
