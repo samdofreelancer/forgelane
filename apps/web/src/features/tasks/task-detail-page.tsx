@@ -969,11 +969,7 @@ export function TaskDetailPage({ taskId }: { taskId: string }) {
                         className="button button-quiet button-compact"
                         type="button"
                         aria-label="Approve"
-                        disabled={
-                          approve.isPending ||
-                          requestChanges.isPending ||
-                          isAgentRunning
-                        }
+                        disabled={approve.isPending || requestChanges.isPending || isAgentRunning}
                         onClick={() => approve.mutate()}
                       >
                         {approve.isPending ? 'Approving…' : 'Approve & mark Done'}

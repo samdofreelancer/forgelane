@@ -1,7 +1,4 @@
-import {
-  autoConnectPreferenceSchema,
-  openCodeConnectionStatusSchema,
-} from '@forgelane/contracts';
+import { autoConnectPreferenceSchema, openCodeConnectionStatusSchema } from '@forgelane/contracts';
 import type { FastifyInstance } from 'fastify';
 import type { ServerDependencies } from '../../dependencies';
 import { AgentHostError } from '../../host/agent-host-client';
@@ -41,9 +38,7 @@ export async function registerOpenCodeIntegrationRoutes(
   app.post('/api/integrations/opencode/connect', async (_request, reply) => {
     try {
       return reply.send(
-        openCodeConnectionStatusSchema.parse(
-          await dependencies.executionService.connectOpenCode(),
-        ),
+        openCodeConnectionStatusSchema.parse(await dependencies.executionService.connectOpenCode()),
       );
     } catch (error) {
       return sendError(reply, error);

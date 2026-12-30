@@ -1,6 +1,6 @@
 import type { DomainError, Result } from '../result';
-import type { TaskStatus } from './task-status';
 import type { Task } from './task';
+import type { TaskStatus } from './task-status';
 
 export type TaskCommand =
   | { type: 'start_execution'; executionId: string }

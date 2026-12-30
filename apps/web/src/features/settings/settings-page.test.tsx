@@ -137,9 +137,7 @@ describe('SettingsPage appearance', () => {
     await screen.findByText('OpenCode connected');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Auto-connect to OpenCode' }));
 
-    await waitFor(() =>
-      expect(apiClient.setOpenCodeAutoConnect).toHaveBeenCalledWith(false),
-    );
+    await waitFor(() => expect(apiClient.setOpenCodeAutoConnect).toHaveBeenCalledWith(false));
   });
 
   it('surfaces Agent Host reachability errors with a retry action', async () => {

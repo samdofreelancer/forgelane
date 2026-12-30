@@ -82,12 +82,8 @@
           "name": "agent_sessions_execution_id_executions_id_fk",
           "tableFrom": "agent_sessions",
           "tableTo": "executions",
-          "columnsFrom": [
-            "execution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["execution_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -196,12 +192,8 @@
           "name": "approvals_session_id_agent_sessions_id_fk",
           "tableFrom": "approvals",
           "tableTo": "agent_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -309,12 +301,8 @@
           "name": "events_session_id_agent_sessions_id_fk",
           "tableFrom": "events",
           "tableTo": "agent_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["session_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -392,12 +380,8 @@
           "name": "executions_task_id_tasks_id_fk",
           "tableFrom": "executions",
           "tableTo": "tasks",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["task_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -525,12 +509,8 @@
           "name": "tasks_project_id_projects_id_fk",
           "tableFrom": "tasks",
           "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["project_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -546,43 +526,22 @@
     "public.approval_kind": {
       "name": "approval_kind",
       "schema": "public",
-      "values": [
-        "permission",
-        "decision"
-      ]
+      "values": ["permission", "decision"]
     },
     "public.approval_status": {
       "name": "approval_status",
       "schema": "public",
-      "values": [
-        "pending",
-        "approved",
-        "denied",
-        "answered",
-        "stale"
-      ]
+      "values": ["pending", "approved", "denied", "answered", "stale"]
     },
     "public.execution_status": {
       "name": "execution_status",
       "schema": "public",
-      "values": [
-        "starting",
-        "running",
-        "completed",
-        "failed",
-        "stopped"
-      ]
+      "values": ["starting", "running", "completed", "failed", "stopped"]
     },
     "public.task_status": {
       "name": "task_status",
       "schema": "public",
-      "values": [
-        "open",
-        "in_progress",
-        "review",
-        "monitoring",
-        "done"
-      ]
+      "values": ["open", "in_progress", "review", "monitoring", "done"]
     }
   },
   "schemas": {},

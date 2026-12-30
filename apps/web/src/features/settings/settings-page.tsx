@@ -1,6 +1,6 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Moon, Sun } from 'lucide-react';
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type Theme, useTheme } from '../../app/theme-provider';
 import { apiClient, type OpenCodeConnectionStatus } from '../../lib/api-client';
 import { NotificationBell } from '../action-required/notification-bell';
@@ -181,9 +181,7 @@ export function SettingsPage() {
                   aria-hidden="true"
                 />
                 <span>{openCodeStateLabel(openCodeStatus.data.state)}</span>
-                {openCodeStatus.data.version && (
-                  <span>· v{openCodeStatus.data.version}</span>
-                )}
+                {openCodeStatus.data.version && <span>· v{openCodeStatus.data.version}</span>}
               </div>
               {openCodeStatus.data.message && (
                 <p className="error-text" role="alert">
@@ -213,7 +211,8 @@ export function SettingsPage() {
                 <span>
                   <strong>Auto-connect on Agent Host startup</strong>
                   <small>
-                    Turning this on connects now and on restart; turning it off disconnects ForgeLane.
+                    Turning this on connects now and on restart; turning it off disconnects
+                    ForgeLane.
                   </small>
                 </span>
               </label>

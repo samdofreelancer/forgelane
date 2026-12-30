@@ -80,7 +80,8 @@ export function BoardPage({ projectId }: { projectId: string }) {
     updateOverflow();
     board.addEventListener('scroll', updateOverflow, { passive: true });
     window.addEventListener('resize', updateOverflow);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateOverflow);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateOverflow);
     observer?.observe(board);
     if (board.parentElement) observer?.observe(board.parentElement);
     for (const lane of Array.from(board.children)) observer?.observe(lane);
@@ -233,7 +234,11 @@ export function BoardPage({ projectId }: { projectId: string }) {
               onChange={setFilters}
               onManageLabels={() => setShowLabelManager(true)}
             />
-            {moveError && <p className="error-text" role="alert">Could not move task: {moveError}</p>}
+            {moveError && (
+              <p className="error-text" role="alert">
+                Could not move task: {moveError}
+              </p>
+            )}
             {boardHasOverflow && (
               <p className="board-scroll-hint">Scroll horizontally to see all five lanes.</p>
             )}
@@ -243,7 +248,11 @@ export function BoardPage({ projectId }: { projectId: string }) {
               </p>
             )}
             <div className={`kanban-board-wrap${boardCanScrollRight ? ' can-scroll-right' : ''}`}>
-              <section className="kanban-board" aria-label="Project task board" ref={setBoardElement}>
+              <section
+                className="kanban-board"
+                aria-label="Project task board"
+                ref={setBoardElement}
+              >
                 {columns.map((column) => {
                   const laneTasks = visibleTasks.filter((task) => task.status === column.status);
                   const items = sortBoardTasks(laneTasks, sortByStatus[column.status] ?? 'default');
@@ -311,7 +320,10 @@ export function BoardPage({ projectId }: { projectId: string }) {
                               event.dataTransfer.setData('text/plain', task.id);
                               setDraggedTaskId(task.id);
                             }}
-                            onDragEnd={() => { setDraggedTaskId(null); setDragOverStatus(null); }}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setDragOverStatus(null);
+                            }}
                           />
                         ))}
                         {items.length === 0 && (

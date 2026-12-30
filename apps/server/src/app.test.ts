@@ -336,7 +336,10 @@ describe('HTTP API', () => {
       labelIds: ['55555555-5555-4555-8555-555555555555'],
     });
 
-    vi.mocked(dependencies.tasks.updateContent).mockResolvedValue({ ...task, dueDate: null } as never);
+    vi.mocked(dependencies.tasks.updateContent).mockResolvedValue({
+      ...task,
+      dueDate: null,
+    } as never);
     const cleared = await app.inject({
       method: 'PATCH',
       url: `/api/tasks/${task.id}`,
@@ -566,7 +569,9 @@ describe('HTTP API', () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: 'done' });
-    expect(dependencies.tasks.save).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }));
+    expect(dependencies.tasks.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'done' }),
+    );
   });
 
   it('rejects manual task status transitions outside the workflow matrix', async () => {

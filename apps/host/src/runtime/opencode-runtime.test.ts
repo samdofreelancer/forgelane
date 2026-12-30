@@ -15,8 +15,12 @@ function createProvider(healthStatus: 'healthy' | 'unavailable' = 'healthy') {
       status: healthStatus,
       ...(healthStatus === 'healthy' ? { version: '2.4.5' } : {}),
     }),
-    createSession: vi.fn().mockResolvedValue({ id: 'session-1', title: 'Task', directory: 'C:\\repo' }),
-    resumeSession: vi.fn().mockResolvedValue({ id: 'session-1', title: 'Task', directory: 'C:\\repo' }),
+    createSession: vi
+      .fn()
+      .mockResolvedValue({ id: 'session-1', title: 'Task', directory: 'C:\\repo' }),
+    resumeSession: vi
+      .fn()
+      .mockResolvedValue({ id: 'session-1', title: 'Task', directory: 'C:\\repo' }),
     switchModel: vi.fn().mockResolvedValue(undefined),
     sendMessage: vi.fn().mockResolvedValue({ messageId: 'message-1' }),
     stopSession: vi.fn().mockResolvedValue({ stopped: true }),
@@ -28,7 +32,9 @@ function createProvider(healthStatus: 'healthy' | 'unavailable' = 'healthy') {
     listQuestions: vi.fn().mockResolvedValue([]),
     replyQuestion: vi.fn().mockResolvedValue(undefined),
     cancelQuestion: vi.fn().mockResolvedValue(undefined),
-    subscribeEvents: async function* (_input?: { signal?: AbortSignal }): AsyncIterable<ProviderEvent> {
+    subscribeEvents: async function* (_input?: {
+      signal?: AbortSignal;
+    }): AsyncIterable<ProviderEvent> {
       await new Promise<void>((resolve) => {
         _input?.signal?.addEventListener('abort', () => resolve(), { once: true });
       });
@@ -87,7 +93,12 @@ describe('OpenCodeRuntime', () => {
       autoConnect: false,
     });
     expect(connectService).not.toHaveBeenCalled();
-    await expect(runtime.execute({ type: 'stop_session', workspaceId: 'workspace-main', sessionId: 'ses_1' }, 'C:\\repo')).rejects.toMatchObject({
+    await expect(
+      runtime.execute(
+        { type: 'stop_session', workspaceId: 'workspace-main', sessionId: 'ses_1' },
+        'C:\\repo',
+      ),
+    ).rejects.toMatchObject({
       status: 503,
       code: 'opencode_disconnected',
     });

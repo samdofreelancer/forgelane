@@ -21,18 +21,29 @@ export async function registerTaskRoutes(
 ): Promise<void> {
   app.post('/api/tasks/:taskId/transitions', async (request, reply) => {
     const params = taskParamsSchema.safeParse(request.params);
-    const body = z.discriminatedUnion('command', [
-      z.object({ command: z.literal('reopen_task') }).strict(),
-      z.object({ command: z.literal('manual_move'), targetStatus: z.enum(['open', 'in_progress', 'review', 'monitoring', 'done']) }).strict(),
-    ]).safeParse(request.body);
+    const body = z
+      .discriminatedUnion('command', [
+        z.object({ command: z.literal('reopen_task') }).strict(),
+        z
+          .object({
+            command: z.literal('manual_move'),
+            targetStatus: z.enum(['open', 'in_progress', 'review', 'monitoring', 'done']),
+          })
+          .strict(),
+      ])
+      .safeParse(request.body);
     if (!params.success || !body.success)
       return reply.code(400).send({ error: 'validation_error' });
     const task = await dependencies.tasks.getById(params.data.taskId);
     if (!task) return reply.code(404).send({ error: 'task_not_found' });
-    const result = transitionTask(task, body.data.command === 'manual_move'
-      ? { type: 'manual_move', targetStatus: body.data.targetStatus }
-      : { type: 'reopen_task' });
-    if (!result.ok) return reply.code(409).send({ error: 'invalid_transition', message: result.error.message });
+    const result = transitionTask(
+      task,
+      body.data.command === 'manual_move'
+        ? { type: 'manual_move', targetStatus: body.data.targetStatus }
+        : { type: 'reopen_task' },
+    );
+    if (!result.ok)
+      return reply.code(409).send({ error: 'invalid_transition', message: result.error.message });
     return reply.send(taskSchema.parse(await dependencies.tasks.save(result.value)));
   });
 

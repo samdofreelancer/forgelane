@@ -127,7 +127,8 @@ describe('task detail workspace navigation', () => {
     expect(await screen.findByText('No active agent session.')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Human review' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
-    expect(sessionReads).toBe(2);
+    // AppShell also reads the active task session for the Agent queue.
+    expect(sessionReads).toBeGreaterThanOrEqual(2);
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
     ).toBe(false);
@@ -430,10 +431,12 @@ describe('task detail workspace navigation', () => {
 
     const boardLink = await screen.findByRole('link', { name: 'Project board' });
     expect(boardLink.getAttribute('href')).toBe(`/projects/${projectId}/board`);
-    expect(document.querySelector('.task-sidebar-workspace-name')?.textContent).toBe('Workspace');
+    expect(screen.getByRole('link', { name: 'Workspace' })).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: 'Current task' }).className).toContain(
       'task-title-heading',
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
+    fireEvent.click(screen.getByRole('button', { name: /Recent tasks/ }));
     const recentLink = await screen.findByRole('link', { name: /Recent review task/ });
     expect(recentLink.getAttribute('href')).toBe(`/tasks/${recentTaskId}`);
     expect(screen.getByRole('link', { name: /Current task/ }).getAttribute('aria-current')).toBe(
@@ -464,14 +467,14 @@ describe('task detail workspace navigation', () => {
     );
     expect(
       screen.getByRole('navigation', { name: 'Recent tasks' }).querySelectorAll('a'),
-    ).toHaveLength(6);
+    ).toHaveLength(9);
     expect(screen.getByRole('link', { name: /Older task 1/ })).toBeTruthy();
     expect(screen.getByRole('link', { name: /Older task 7/ })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: /Older task 2/ })).toBeNull();
+    expect(screen.getByRole('link', { name: /Older task 2/ })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
     expect(screen.queryByText('Recent review task')).toBeNull();
-    expect(window.localStorage.getItem('forgelane:sidebar-collapsed')).toBe('true');
+    expect(window.localStorage.getItem('forgélane.sidebar.mode')).toBe('rail');
     expect(screen.getByRole('link', { name: 'Project board' })).toBeTruthy();
     rendered.unmount();
     render(
